@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.27.3] - 2026-11-28
+### Added
+- **ngx-translate: apps on the messageformat compiler.** A project whose source file writes
+  `Hello {name}` (ngx-translate-messageformat-compiler) is read as ICU messages: nothing is
+  refused for its single braces, and the files come back with `{name}`, not `{{name}}`. The
+  service decides from the source file on import; nothing to configure.
+- **ngx-translate: more of a real file is translated.** A path inside a parameter
+  (`{{ user.name }}`, `{{ params[0].value }}`), a brace that is plain text (`${code}`) and a
+  plural or select in the middle of a sentence are imported and written back as they were.
+  Still kept in the file untouched: an expression (`{{ n | number }}`) and a plural with
+  `{{ }}` inside it.
+- A translation folder with sub-folders of its own (`i18n/admin/en.json`, a Transloco scope) is
+  named on `fl pull`, with the command that gives it its own flavor and config.
+- `ng add @flutterlocalisation/angular` in a workspace with several apps: each app keeps its
+  files in its own folder, the scripts name the project (`ng extract-i18n admin`), and a second
+  app gets its own scripts (`i18n:push:shop`) and config file.
+### Fixed
+- `fl init --config <file>` writes the file it names. It wrote `flutterlocalisation.json`
+  whatever the option said, over the config of another folder.
+- With several apps in `angular.json`, `fl pull` lists the languages under the app whose
+  extraction writes to the folder it pulled, not under the first app.
+- ngx-translate: a key new to a language file is placed where the source language's file has
+  it, and a file that nests a key under empty names (`"Loading": {"": {"": ...}}`) keeps them.
+
 ## [1.27.2] - 2026-11-28
 ### Fixed
 - **ngx-translate: `fl pull` no longer deletes what the service cannot hold.** A string the

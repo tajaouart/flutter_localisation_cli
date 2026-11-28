@@ -459,10 +459,18 @@ class InitCommand extends Command<int> with _ApiCommand {
                 Platform.environment['FL_INTERACTIVE'] == '1'));
     final String baseUrl = (argResults!['base-url'] as String).trimRight();
     final Directory root = Directory.current;
-    final File configFile = File('${root.path}/$kProjectConfigName');
+    // `--config` names the file to write: a repository with several
+    // translation folders keeps one config for each.
+    final String? named = globalResults?['config'] as String?;
+    final File configFile = File(named == null
+        ? '${root.path}/$kProjectConfigName'
+        : path.isAbsolute(named)
+            ? named
+            : '${root.path}/$named');
+    final String configName = named ?? kProjectConfigName;
 
     if (configFile.existsSync() && !(argResults!['force'] as bool)) {
-      if (!ask.confirm('$kProjectConfigName already exists here. Overwrite it?',
+      if (!ask.confirm('$configName already exists here. Overwrite it?',
           fallback: false)) {
         stderr.writeln('Nothing changed. Pass --force to overwrite it.');
         return 1;
@@ -574,7 +582,7 @@ class InitCommand extends Command<int> with _ApiCommand {
       };
       configFile.writeAsStringSync(
           '${const JsonEncoder.withIndent('  ').convert(cfg)}\n');
-      stdout.writeln('✓ Wrote $kProjectConfigName.');
+      stdout.writeln('✓ Wrote $configName.');
       if (jsonOut) {
         stdout.writeln(const JsonEncoder.withIndent('  ').convert(
             <String, dynamic>{'ok': true, 'config': configFile.path, ...cfg}));
@@ -591,6 +599,7 @@ class InitCommand extends Command<int> with _ApiCommand {
         '--token',
         globalResults!['token'] as String,
       ],
+      if (named != null) ...<String>['--config', configFile.path],
     ];
     int code =
         await runner!.run(<String>[...passthrough, 'pull', '--from-init']) ?? 0;
@@ -2109,8 +2118,10 @@ Future<int> _pullArbs(
     // template, so a key only it holds is at risk the same way.
     final String ngxDir = cfg.ngxLocaleDir;
     final File ngxBase = File('$ngxDir/${ngxFileName(base.code)}');
-    final List<String> ngxOrphans =
-        project.shipsNgx ? localOnlyNgxKeys(ngxBase, serviceKeys) : <String>[];
+    final List<String> ngxOrphans = project.shipsNgx
+        ? localOnlyNgxKeys(ngxBase, serviceKeys,
+            messageformat: project.ngxMessageformat)
+        : <String>[];
     final String ngxBaseName = path.relative(ngxBase.path);
     final List<({String file, List<String> keys})> staged =
         <({String file, List<String> keys})>[
@@ -3138,7 +3149,8 @@ class ExportCommand extends Command<int> with _ApiCommand {
                 keys: localOnlyNgxKeys(
                     File('${positional ?? cfg.ngxLocaleDir}/'
                         '${ngxFileName(base.code)}'),
-                    serviceKeys),
+                    serviceKeys,
+                    messageformat: project.ngxMessageformat),
               ),
           ];
           for (final ({String file, List<String> keys}) entry in staged) {

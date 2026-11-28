@@ -266,6 +266,7 @@ class ProjectData {
     this.xcstringsDir = '',
     this.knowsPlatformText = false,
     this.keysPerPlatform = false,
+    this.ngxMessageformat = false,
   });
 
   final int id;
@@ -286,6 +287,10 @@ class ProjectData {
 
   /// A key imported from one platform's file ships to that platform only.
   final bool keysPerPlatform;
+
+  /// The ngx-translate files are ICU messages (`Hello {name}`, the
+  /// messageformat compiler) rather than `Hello {{ name }}`.
+  final bool ngxMessageformat;
 
   /// Refuses [what] on a service that would ignore it and write the full
   /// text instead.
@@ -365,6 +370,7 @@ class ProjectData {
       xcstringsDir: (j['xcstrings_dir'] ?? '') as String,
       flavors: flavors,
       keysPerPlatform: j['keys_per_platform'] == true,
+      ngxMessageformat: j['ngx_messageformat'] == true,
       knowsPlatformText: j.containsKey('keys_per_platform') ||
           flavors.any((final FlavorData f) => f.languages.any(
               (final LanguageData l) => l.translations

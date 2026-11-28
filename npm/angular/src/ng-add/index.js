@@ -104,7 +104,10 @@ function ngAdd(options) {
     const workspace = readJson(tree, 'angular.json');
     const [name, project] = pickProject(workspace, options.project);
     const architect = project.architect || project.targets || {};
-    const dir = (options.localeDir || 'src/locale').replace(/\/+$/, '');
+    // An app of a workspace with several keeps its files in its own folder.
+    const appRoot = (project.root || '').replace(/\/+$/, '');
+    const dir = (options.localeDir || (appRoot ? `${appRoot}/src/locale` : 'src/locale')).replace(/\/+$/, '');
+    const apps = Object.values(workspace.projects || {}).filter(p => p.projectType !== 'library').length;
     const done = [];
 
     if (addPolyfill(architect.build && architect.build.options)) done.push('build polyfills');
@@ -152,10 +155,16 @@ function ngAdd(options) {
       pkg.devDependencies['@flutterlocalisation/cli'] = `^${require('../../package.json').version}`;
       done.push('@flutterlocalisation/cli');
     }
+    // With several apps `ng extract-i18n` has to be told which one, and a
+    // second app set up here gets scripts and a config file of its own.
+    const extractCommand = apps > 1 ? `ng extract-i18n ${name}` : 'ng extract-i18n';
+    const taken = pkg.scripts['i18n:extract'] && pkg.scripts['i18n:extract'] !== extractCommand;
+    const suffix = taken ? `:${name}` : '';
+    const fl = taken ? `fl --config fl.${name}.json` : 'fl';
     const scripts = {
-      'i18n:extract': 'ng extract-i18n',
-      'i18n:push': `ng extract-i18n && fl import ${dir}/messages.arb --translate`,
-      'i18n:pull': 'fl pull',
+      [`i18n:extract${suffix}`]: extractCommand,
+      [`i18n:push${suffix}`]: `${extractCommand} && ${fl} import ${dir}/messages.arb --translate`,
+      [`i18n:pull${suffix}`]: `${fl} pull`,
     };
     for (const [key, value] of Object.entries(scripts)) {
       if (!pkg.scripts[key]) pkg.scripts[key] = value;
@@ -169,10 +178,10 @@ function ngAdd(options) {
     context.logger.info([
       'Next:',
       '  1. Mark your text: <h1 i18n="@@home.title">Hello</h1>, $localize`:@@toast.saved:Saved`',
-      '  2. npx fl init            pick the project (create it in the dashboard first)',
-      '  3. npm run i18n:push      extract and send the strings, translated',
-      '  4. npm run i18n:pull      bring messages.<locale>.arb back, listed in angular.json',
-      '  5. ng build --localize',
+      `  2. npx ${fl} init${taken || appRoot ? ` --angular-dir ${dir}` : ""}   pick the project (create it in the dashboard first)`,
+      `  3. npm run i18n:push${suffix}      extract and send the strings, translated`,
+      `  4. npm run i18n:pull${suffix}      bring messages.<locale>.arb back, listed in angular.json`,
+      `  5. ng build${apps > 1 ? ` ${name}` : ''} --localize`,
     ].join('\n'));
     return tree;
   };

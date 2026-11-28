@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { HostTree } = require('@angular-devkit/schematics');
-const { SchematicTestRunner } = require('@angular-devkit/schematics/testing');
+const { SchematicTestRunner, UnitTestTree } = require('@angular-devkit/schematics/testing');
 const { stripJsonComments } = require('../angular/src/ng-add/index.js');
 
 // The package.json build.mjs writes, for the schematic's own version.
@@ -104,4 +104,32 @@ test('a project that is not there is refused by name', async () => {
 test('installs unless told not to', async () => {
   await runner.runSchematic('ng-add', {}, app());
   assert.ok(runner.tasks.some(t => t.name === 'node-package'));
+});
+
+test('two apps in one workspace: each gets its folder, its scripts and the project name', async () => {
+  const tree = new UnitTestTree(new HostTree());
+  const one = name => ({
+    projectType: 'application',
+    root: `projects/${name}`,
+    architect: { build: { builder: '@angular/build:application', options: { tsConfig: `projects/${name}/tsconfig.app.json` } } },
+  });
+  tree.create('angular.json', JSON.stringify({ version: 1, projects: { shop: one('shop'), admin: one('admin') } }));
+  tree.create('projects/shop/tsconfig.app.json', '{ "compilerOptions": {} }');
+  tree.create('projects/admin/tsconfig.app.json', '{ "compilerOptions": { "outDir": "x" } }');
+  tree.create('package.json', JSON.stringify({ name: 'ws', scripts: {}, dependencies: { '@angular/core': '^22.0.0' } }));
+
+  let out = await runner.runSchematic('ng-add', { skipInstall: true, project: 'admin' }, tree);
+  out = await runner.runSchematic('ng-add', { skipInstall: true, project: 'shop' }, out);
+  const projects = read(out, 'angular.json').projects;
+  assert.equal(projects.admin.architect['extract-i18n'].options.outputPath, 'projects/admin/src/locale');
+  assert.equal(projects.shop.architect['extract-i18n'].options.outputPath, 'projects/shop/src/locale');
+  assert.deepEqual(read(out, 'projects/admin/tsconfig.app.json').compilerOptions, { types: ['@angular/localize'], outDir: 'x' });
+  assert.deepEqual(read(out, 'projects/shop/tsconfig.app.json').compilerOptions.types, ['@angular/localize']);
+  const scripts = read(out, 'package.json').scripts;
+  assert.equal(scripts['i18n:extract'], 'ng extract-i18n admin');
+  assert.equal(scripts['i18n:push'], 'ng extract-i18n admin && fl import projects/admin/src/locale/messages.arb --translate');
+  assert.equal(scripts['i18n:pull'], 'fl pull');
+  assert.equal(scripts['i18n:extract:shop'], 'ng extract-i18n shop');
+  assert.equal(scripts['i18n:push:shop'], 'ng extract-i18n shop && fl --config fl.shop.json import projects/shop/src/locale/messages.arb --translate');
+  assert.equal(scripts['i18n:pull:shop'], 'fl --config fl.shop.json pull');
 });

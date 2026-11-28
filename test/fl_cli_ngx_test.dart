@@ -99,6 +99,42 @@ void main() {
     expect(read('src/assets/i18n/en.json').containsKey('home.title'), isTrue);
   });
 
+  test('a scope folder beside the files is named, and left alone', () async {
+    final File scoped = inApp('src/assets/i18n/admin/en.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('{"title": "Admin"}');
+    final Run r = await fl(<String>['pull']);
+    expect(r.code, 0, reason: r.err);
+    expect(r.out, contains('also holds translation files in admin/'));
+    expect(r.out, contains('--config fl.admin.json init --flavor admin'));
+    expect(scoped.readAsStringSync(), '{"title": "Admin"}');
+    // Once the folder has its own config, the pull stops mentioning it.
+    inApp('fl.admin.json')
+        .writeAsStringSync('{"angular_dir": "src/assets/i18n/admin"}');
+    final Run quiet = await fl(<String>['pull']);
+    expect(quiet.out, isNot(contains('also holds translation files')));
+  });
+
+  test('init --config writes the file it names', () async {
+    inApp('flutterlocalisation.json').deleteSync();
+    final Run r = await fl(<String>[
+      '--config',
+      'fl.admin.json',
+      'init',
+      '--base-url',
+      backend.url,
+      '--project',
+      'Gush',
+      '--angular-dir',
+      'src/assets/i18n/admin',
+      '-y',
+      '--no-pull',
+    ]);
+    expect(r.code, 0, reason: r.err + r.out);
+    expect(inApp('flutterlocalisation.json').existsSync(), isFalse);
+    expect(read('fl.admin.json')['angular_dir'], 'src/assets/i18n/admin');
+  });
+
   test('a new language follows the nested base file', () async {
     inApp('src/assets/i18n/en.json')
       ..createSync(recursive: true)
@@ -118,9 +154,9 @@ void main() {
     final Map<String, dynamic> mine = <String, dynamic>{
       r'$schema': './schema.json',
       'home.title': 'old',
-      'path': 'Signed in as {{ user.name }}',
+      'path': 'Signed in as {{ user.name | uppercase }}',
       'days': <String>['Mon', 'Tue'],
-      'brace': 'Use {curly}',
+      'brace': '{n, plural, other {x}} for {{ name }}',
     };
     final File en = inApp('src/assets/i18n/en.json')
       ..createSync(recursive: true)

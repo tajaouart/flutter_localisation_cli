@@ -6,12 +6,13 @@
     "project": {
       "type": "string",
       "description": "The application to set up; default: the only one, or the one at the workspace root.",
-      "$default": { "$source": "projectName" }
+      "$default": {
+        "$source": "projectName"
+      }
     },
     "localeDir": {
       "type": "string",
-      "description": "Where messages.arb and messages.<locale>.arb live.",
-      "default": "src/locale"
+      "description": "Folder of the messages.<locale>.arb files. Default: src/locale, inside the project's folder when the workspace holds several."
     },
     "sourceLocale": {
       "type": "string",

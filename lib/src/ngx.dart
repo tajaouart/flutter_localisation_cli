@@ -68,26 +68,28 @@ Map<String, String> flattenNgx(final Map<String, dynamic> doc) {
 
 final RegExp _ngxPlaceholder = RegExp(r'\{\{\s*([^{}]*?)\s*\}\}');
 final RegExp _plainName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
-final RegExp _wholeIcu = RegExp(
-    r'^\{\s*[A-Za-z_][A-Za-z0-9_]*\s*,\s*(plural|select|selectordinal)\s*,');
+final RegExp _paramPath =
+    RegExp(r'^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\d+\])+$');
+final RegExp _icuArgument = RegExp(
+    r'\{\s*[A-Za-z_][A-Za-z0-9_]*\s*,\s*(plural|select|selectordinal)\s*,');
 
 /// Whether the service refuses [value] on import, so it can only live in the
-/// file: not a string, a placeholder that is a path or an expression
-/// (`{{ user.name }}`), or a literal brace. Same rules as the service's.
-bool ngxRefuses(final Object? value) {
+/// file. Same rules as the service's: a value that is not a string, a
+/// placeholder that is an expression (`{{ n | number }}`; a name or a path
+/// like `user.name` is fine), and a plural or select with `{{ }}` inside it.
+/// In a [messageformat] project a string is an ICU message, and the only one
+/// refused is the one the compiler cannot read, `{{ name }}`.
+bool ngxRefuses(final Object? value, {final bool messageformat = false}) {
   if (value is! String) return true;
-  if (_wholeIcu.hasMatch(value.trim())) return false;
-  int names = 0;
-  bool plain = true;
-  final String converted =
-      value.replaceAllMapped(_ngxPlaceholder, (final Match m) {
-    names++;
-    if (!_plainName.hasMatch(m[1]!)) plain = false;
-    return '{x}';
-  });
-  return !plain ||
-      '{'.allMatches(converted).length != names ||
-      '}'.allMatches(converted).length != names;
+  if (messageformat) return value.contains('{{');
+  if (_icuArgument.hasMatch(value)) return value.contains('{{');
+  for (final Match m in _ngxPlaceholder.allMatches(value)) {
+    final String name = m[1]!;
+    final bool plain = _plainName.hasMatch(name) && !name.startsWith('path__');
+    final bool path = _paramPath.hasMatch(name) && !name.contains('__');
+    if (!plain && !path) return true;
+  }
+  return false;
 }
 
 /// {dotted key: path}: where each value sits in [doc], in file order. A file
@@ -120,7 +122,6 @@ Object? _valueAt(final Map<String, dynamic> doc, final List<String> at) {
 
 bool _place(final Map<String, dynamic> root, final List<String> at,
     final Object? value) {
-  if (at.any((final String part) => part.isEmpty)) return false;
   final List<String> parents = at.sublist(0, at.length - 1);
   Map<String, dynamic> node = root;
   for (final String part in parents) {
@@ -152,8 +153,13 @@ Map<String, dynamic> assembleNgx(
 }) {
   final Map<String, dynamic> root = <String, dynamic>{};
   for (final MapEntry<String, dynamic> e in flat.entries) {
-    final List<String> at =
-        paths[e.key] ?? (nested ? e.key.split('.') : <String>[e.key]);
+    List<String>? at = paths[e.key];
+    if (at == null) {
+      at = nested ? e.key.split('.') : <String>[e.key];
+      // `Saved.` would nest under an empty name; a file that does that
+      // already keeps it through [paths].
+      if (at.any((final String part) => part.isEmpty)) at = <String>[e.key];
+    }
     if (_place(root, at, e.value)) continue;
     final Object? held = root[e.key];
     root[e.key] = e.value;
@@ -192,20 +198,32 @@ String composeNgx(
   final File existing, {
   final File? shapeOf,
   final bool keepLocalOnly = false,
+  final bool messageformat = false,
 }) {
   final Object? served = jsonDecode(body);
   if (served is! Map<String, dynamic>) return body;
   final Map<String, dynamic>? old = _readDoc(existing);
-  final Map<String, dynamic>? shape = old ?? _readDoc(shapeOf);
-  final Map<String, List<String>> paths =
-      shape == null ? <String, List<String>>{} : ngxLayout(shape);
+  final Map<String, dynamic>? shape = _readDoc(shapeOf);
+  // The file's own places, and for a key it does not have yet, the place the
+  // source language's file gives it.
+  final Map<String, List<String>> own =
+      old == null ? <String, List<String>>{} : ngxLayout(old);
+  final Map<String, List<String>> paths = <String, List<String>>{
+    if (old == null && shape != null) ...ngxLayout(shape),
+    ...own,
+    if (old != null && shape != null)
+      for (final MapEntry<String, List<String>> e in ngxLayout(shape).entries)
+        if (!own.containsKey(e.key)) e.key: e.value,
+  };
   final Map<String, dynamic> flat = <String, dynamic>{};
   for (final MapEntry<String, List<String>> e in paths.entries) {
     if (served.containsKey(e.key)) {
       flat[e.key] = served[e.key];
     } else if (old != null) {
       final Object? was = _valueAt(old, e.value);
-      if (e.key.startsWith(r'$') || keepLocalOnly || ngxRefuses(was)) {
+      if (e.key.startsWith(r'$') ||
+          keepLocalOnly ||
+          ngxRefuses(was, messageformat: messageformat)) {
         flat[e.key] = was;
       }
     }
@@ -262,6 +280,19 @@ String? ngxDirIn(final String root) {
   return null;
 }
 
+/// Sub-folders of [dir] that hold `<locale>.json` files of their own, sorted:
+/// a Transloco scope or a feature module's strings (`i18n/admin/en.json`).
+List<String> ngxScopeFolders(final String dir) {
+  final Directory d = Directory(dir);
+  if (!d.existsSync()) return const <String>[];
+  return <String>[
+    for (final Directory sub in d.listSync().whereType<Directory>())
+      if (sub.listSync().whereType<File>().any((final File f) =>
+          f.path.endsWith('.json') && ngxLocaleOf(f.path) != null))
+        p.basename(sub.path),
+  ]..sort();
+}
+
 /// Whether the app at [root] depends on ngx-translate or Transloco.
 bool usesNgxTranslate(final String root) {
   final File pkg = File(p.join(root, 'package.json'));
@@ -290,7 +321,8 @@ bool usesNgxTranslate(final String root) {
 /// Keys of the base language's file at [file] the service does not have and
 /// would take, sorted: what it refuses on import (see [ngxRefuses]) stays in
 /// the file whatever the pull writes. Empty when there is no such file.
-List<String> localOnlyNgxKeys(final File file, final Set<String> serviceKeys) {
+List<String> localOnlyNgxKeys(final File file, final Set<String> serviceKeys,
+    {final bool messageformat = false}) {
   if (!file.existsSync()) return const <String>[];
   final Object? doc;
   try {
@@ -302,7 +334,9 @@ List<String> localOnlyNgxKeys(final File file, final Set<String> serviceKeys) {
   return <String>[
     for (final MapEntry<String, String> e
         in flattenNgx(doc! as Map<String, dynamic>).entries)
-      if (!serviceKeys.contains(e.key) && !ngxRefuses(e.value)) e.key,
+      if (!serviceKeys.contains(e.key) &&
+          !ngxRefuses(e.value, messageformat: messageformat))
+        e.key,
   ]..sort();
 }
 

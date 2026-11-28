@@ -73,10 +73,17 @@ File? angularJsonOf(final String root) {
 
 bool looksLikeAngularApp(final String root) => angularJsonOf(root) != null;
 
-/// The application project of an `angular.json`: the only one, or the one at
-/// the workspace root.
+Map<String, dynamic>? _extractOptions(final Object? project) =>
+    (((project as Map<String, dynamic>?)?['architect']
+            as Map<String, dynamic>?)?['extract-i18n']
+        as Map<String, dynamic>?)?['options'] as Map<String, dynamic>?;
+
+/// The application project of an `angular.json`: the only one; among several,
+/// the one whose extraction writes to [dir], else the only one that extracts
+/// ARB, else the one at the workspace root.
 ({String name, Map<String, dynamic> project})? _appProject(
-    final Map<String, dynamic> workspace) {
+    final Map<String, dynamic> workspace,
+    [final String? dir]) {
   final Map<String, dynamic> projects =
       (workspace['projects'] as Map<String, dynamic>?) ?? <String, dynamic>{};
   final List<MapEntry<String, dynamic>> apps = <MapEntry<String, dynamic>>[
@@ -86,12 +93,31 @@ bool looksLikeAngularApp(final String root) => angularJsonOf(root) != null;
         e,
   ];
   if (apps.isEmpty) return null;
+  String clean(final Object? folder) =>
+      p.posix.normalize('${folder ?? ''}'.replaceAll(r'\', '/'));
+  final List<MapEntry<String, dynamic>> writesHere =
+      <MapEntry<String, dynamic>>[
+    for (final MapEntry<String, dynamic> e in apps)
+      if (dir != null &&
+          _extractOptions(e.value)?['outputPath'] != null &&
+          clean(_extractOptions(e.value)?['outputPath']) == clean(dir))
+        e,
+  ];
+  final List<MapEntry<String, dynamic>> extractsArb =
+      <MapEntry<String, dynamic>>[
+    for (final MapEntry<String, dynamic> e in apps)
+      if (_extractOptions(e.value)?['format'] == 'arb') e,
+  ];
   final MapEntry<String, dynamic> app = apps.length == 1
       ? apps.single
-      : apps.firstWhere(
-          (final MapEntry<String, dynamic> e) =>
-              ((e.value as Map<String, dynamic>)['root'] ?? '') == '',
-          orElse: () => apps.first);
+      : writesHere.isNotEmpty
+          ? writesHere.first
+          : extractsArb.length == 1
+              ? extractsArb.single
+              : apps.firstWhere(
+                  (final MapEntry<String, dynamic> e) =>
+                      ((e.value as Map<String, dynamic>)['root'] ?? '') == '',
+                  orElse: () => apps.first);
   return (name: app.key, project: app.value as Map<String, dynamic>);
 }
 
@@ -127,7 +153,7 @@ List<String>? syncAngularLocales(
   if (f == null) return null;
   final Map<String, dynamic> workspace =
       jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-  final app = _appProject(workspace);
+  final app = _appProject(workspace, dir);
   if (app == null) return null;
   final Map<String, dynamic> i18n =
       (app.project['i18n'] as Map<String, dynamic>?) ?? <String, dynamic>{};
@@ -165,7 +191,7 @@ List<String> angularSetupIssues(final String root, final String dir) {
   } on FormatException {
     return <String>['angular.json: not valid JSON'];
   }
-  final app = _appProject(workspace);
+  final app = _appProject(workspace, dir);
   if (app == null) return <String>['angular.json: no application project'];
   final Map<String, dynamic> architect =
       (app.project['architect'] as Map<String, dynamic>?) ??

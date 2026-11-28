@@ -1017,7 +1017,8 @@ class Operations {
               others > 0 &&
               targetsBaseLanguage &&
               !overwrite
-          ? ' The $written new key(s) hold the base text in the $others other '
+          ? '${outcome.hint.contains('\n') ? '\n' : ' '}'
+              'The $written new key(s) hold the base text in the $others other '
               'locale(s) until translated: run this import again with --translate.'
           : '';
       return OpResult(
@@ -3240,7 +3241,9 @@ extension ArbExport on Operations {
         }
         final File out = File(file);
         final String text = composeNgx(body, out,
-            shapeOf: shapeOf, keepLocalOnly: keepLocalOnly);
+            shapeOf: shapeOf,
+            keepLocalOnly: keepLocalOnly,
+            messageformat: project.ngxMessageformat);
         final Map<String, dynamic> doc =
             jsonDecode(text) as Map<String, dynamic>;
         written.add(<String, dynamic>{
@@ -3255,13 +3258,54 @@ extension ArbExport on Operations {
     } finally {
       shapes.deleteSync(recursive: true);
     }
+    // One flavor is one folder of files. A scope folder beside them is not
+    // read or written here; saying so beats leaving it untranslated in silence.
+    final Set<String> configured = _configuredNgxDirs();
+    final List<String> scopes = <String>[
+      for (final String scope in ngxScopeFolders(dir))
+        if (!configured.contains(path.normalize(path.absolute(dir, scope))))
+          scope,
+    ];
+    final String scopeNote = scopes.isEmpty
+        ? ''
+        : '\n${_shown(dir)} also holds translation files in '
+            '${scopes.map((final String s) => '$s/').join(', ')}: this pull '
+            'reads and writes ${_shown(dir)}/<locale>.json of flavor '
+            '"${f.name}" only. Give each folder its own flavor and config: '
+            '`fl --config fl.${scopes.first}.json init --flavor ${scopes.first} '
+            '--angular-dir ${_shown(dir)}/${scopes.first}`.';
     return OpResult(
       true,
       '${dryRun ? 'DRY RUN: would write' : 'Wrote'} ${written.length} '
       'ngx-translate file(s) to ${_shown(dir)} '
-      '(${written.map((final Map<String, dynamic> w) => path.basename(w['file'] as String)).join(', ')}).',
-      <String, dynamic>{'files': written, 'ngx_dir': dir},
+      '(${written.map((final Map<String, dynamic> w) => path.basename(w['file'] as String)).join(', ')}).'
+      '$scopeNote',
+      <String, dynamic>{
+        'files': written,
+        'ngx_dir': dir,
+        if (scopes.isNotEmpty) 'other_folders': scopes,
+      },
     );
+  }
+
+  /// The `angular_dir` of every config file in the current folder, absolute:
+  /// a scope folder that has its own config is already looked after.
+  static Set<String> _configuredNgxDirs() {
+    final Set<String> dirs = <String>{};
+    for (final File file in Directory.current.listSync().whereType<File>()) {
+      if (!file.path.endsWith('.json')) continue;
+      try {
+        final Object? doc = jsonDecode(file.readAsStringSync());
+        if (doc is Map<String, dynamic> && doc['angular_dir'] is String) {
+          dirs.add(path.normalize(path.absolute(doc['angular_dir'] as String)));
+        }
+      } on FormatException {
+        continue;
+      } on FileSystemException {
+        continue;
+      }
+    }
+    return dirs;
   }
 
   /// [path] as the user would type it from where they stand.

@@ -115,8 +115,8 @@ void main() {
       // What the service refuses is not waiting to be imported.
       fr.writeAsStringSync(jsonEncode(<String, dynamic>{
         'a': 'A',
-        'path': 'Hi {{ user.name }}',
-        'brace': 'Use {curly}',
+        'path': 'Hi {{ user.name | uppercase }}',
+        'brace': '{n, plural, other {x}} for {{ name }}',
         'days': <String>['Mon'],
         'ok': 'Hi {{ name }}',
       }));
@@ -130,13 +130,22 @@ void main() {
     expect(ngxRefuses('Hello {{ name }}, {{count}} posts'), isFalse);
     expect(ngxRefuses('plain <b>text</b>'), isFalse);
     expect(ngxRefuses('{n, plural, one {# post} other {# posts}}'), isFalse);
-    expect(ngxRefuses('Hi {{ user.name }}'), isTrue);
+    // A path inside a parameter and a brace that is text are both stored.
+    expect(ngxRefuses('Hi {{ user.name }} {{ params[0].value }}'), isFalse);
+    expect(ngxRefuses(r'Pattern ${code}, use {curly}, a } b'), isFalse);
+    expect(ngxRefuses('Ack { count, plural, =1 {1 alarm} other {# alarms} }?'),
+        isFalse);
     expect(ngxRefuses('Total {{ n | number }}'), isTrue);
-    expect(ngxRefuses('Use {curly}'), isTrue);
-    expect(ngxRefuses('a } b'), isTrue);
+    expect(ngxRefuses('{{::name}}'), isTrue);
+    expect(ngxRefuses('{{ a.0 }}'), isTrue);
+    expect(ngxRefuses('{n, plural, other {x}} for {{ name }}'), isTrue);
     expect(ngxRefuses(<String>['Mon']), isTrue);
     expect(ngxRefuses(3), isTrue);
     expect(ngxRefuses(null), isTrue);
+    // An app on the messageformat compiler writes ICU messages.
+    expect(ngxRefuses('Hi {name}', messageformat: true), isFalse);
+    expect(ngxRefuses('Hi {{ name }}', messageformat: true), isTrue);
+    expect(ngxRefuses(<String>['x'], messageformat: true), isTrue);
   });
 
   group('composeNgx', () {
@@ -190,11 +199,11 @@ void main() {
     test('what the service cannot hold is written back', () {
       final Map<String, dynamic> mine = <String, dynamic>{
         r'$schema': './schema.json',
-        'PATH': 'Signed in as {{ user.name }}',
+        'PATH': 'Signed in as {{ user.name | uppercase }}',
         'OK': 'old',
         'MENU': <String, dynamic>{
           'DAYS': <String>['Mon', 'Tue'],
-          'BRACE': 'Use {curly}',
+          'BRACE': '{n, plural, other {x}} for {{ name }}',
           'COUNT': 3,
           'NIL': null,
         },
@@ -217,7 +226,7 @@ void main() {
       final File en = File('${tmp.path}/en.json')
         ..writeAsStringSync(jsonEncode(<String, dynamic>{
           r'$schema': 's',
-          'HOME': <String, dynamic>{'TITLE': 't', 'PATH': '{{ a.b }}'},
+          'HOME': <String, dynamic>{'TITLE': 't', 'PATH': '{{ a | b }}'},
           'flat.key': 'f',
         }));
       final Map<String, dynamic> out = compose(<String, dynamic>{
@@ -231,6 +240,41 @@ void main() {
         'other': <String, dynamic>{'one': 'o'},
       });
       expect(out.keys, <String>['HOME', 'flat.key', 'other']);
+    });
+
+    test('a key new to the file sits where the base file has it', () {
+      final File en = File('${tmp.path}/en.json')
+        ..writeAsStringSync('{"a": {"b": "x"}, "Saved. Thanks": "s"}');
+      final File fr = File('${tmp.path}/fr.json')
+        ..writeAsStringSync('{"a": {"b": "x"}}');
+      expect(
+          compose(<String, dynamic>{'a.b': 'X', 'Saved. Thanks': 'Merci'}, fr,
+              shapeOf: en),
+          <String, dynamic>{
+            'a': <String, dynamic>{'b': 'X'},
+            'Saved. Thanks': 'Merci'
+          });
+    });
+
+    test('a file that nests under empty names keeps them', () {
+      const String odd =
+          '{"labels": {"Loading": {"": {"": {"": "x"}}}, "a": "b"}}';
+      final File fr = File('${tmp.path}/fr.json')..writeAsStringSync(odd);
+      expect(
+          compose(<String, dynamic>{
+            'labels.Loading...': 'Chargement',
+            'labels.a': 'B'
+          }, fr),
+          <String, dynamic>{
+            'labels': <String, dynamic>{
+              'Loading': <String, dynamic>{
+                '': <String, dynamic>{
+                  '': <String, dynamic>{'': 'Chargement'}
+                }
+              },
+              'a': 'B'
+            }
+          });
     });
 
     test('a key that is also a parent stays flat', () {

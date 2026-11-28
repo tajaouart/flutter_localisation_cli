@@ -1111,8 +1111,10 @@ Future<void> _callTool(
       // ngx-translate's base file is rewritten by the pull, like a template.
       final String ngxDir = (a['dir'] as String?) ?? cfg.ngxLocaleDir;
       final File ngxBase = File('$ngxDir/${ngxFileName(base.code)}');
-      final List<String> ngxOrphans =
-          p.shipsNgx ? localOnlyNgxKeys(ngxBase, serviceKeys) : <String>[];
+      final List<String> ngxOrphans = p.shipsNgx
+          ? localOnlyNgxKeys(ngxBase, serviceKeys,
+              messageformat: p.ngxMessageformat)
+          : <String>[];
       final List<String> catalogOrphans = <String>[
         ...catalogOnly,
         ...ngxOrphans,
