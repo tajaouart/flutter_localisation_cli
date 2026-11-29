@@ -309,6 +309,46 @@ void main() {
             '${p.join('App', 'Resources', 'Localizable.xcstrings')}: 2 key(s)\n'));
   });
 
+  test('diff says when a new key is another platform\'s already', () async {
+    // The website has `posts.empty`; the catalog served to iOS leaves it out.
+    backend
+      ..platforms = <String>['ios', 'angular']
+      ..platformText = true
+      ..extraKeys = <String>['home.title', 'posts.empty']
+      ..extraKeyPlatforms = <String, List<String>>{
+        'posts.empty': <String>['angular'],
+      }
+      ..servedCatalog = catalogOf(<String, dynamic>{
+        'home.title': entry('Home'),
+        'posts.title': entry('Posts'),
+        'shared.ok': entry('OK'),
+      });
+    addTearDown(() => backend
+      ..platformText = false
+      ..extraKeyPlatforms = <String, List<String>>{});
+
+    final Run d = await fl(<String>['diff', posts]);
+    expect(d.code, 0, reason: '${d.out}${d.err}');
+    expect(d.out, contains('1 new, not on the service yet: posts.empty'));
+    expect(
+        d.out,
+        contains('1 of them are already on the service for another platform, '
+            'with its text: posts.empty (angular: "posts.empty")'));
+
+    final Run j = await fl(<String>['diff', posts, '--json']);
+    expect(
+        (j.json['files'] as List<dynamic>).single['elsewhere'],
+        <String, dynamic>{
+          'posts.empty': <String, dynamic>{
+            'platforms': <String>['angular'],
+            'text': 'posts.empty',
+          },
+        });
+
+    final Run own = await fl(<String>['diff', brand]);
+    expect(own.out, isNot(contains('another platform')));
+  });
+
   test('init --yes lists every catalog in xcstrings_catalogs', () async {
     file('flutterlocalisation.json').deleteSync();
     backend.extraKeys = allKeys;

@@ -1008,7 +1008,9 @@ class Operations {
         _importOutcome(importResponse, keyCount);
 
     if (!translate) {
-      final int written = (outcome.data['written'] as int?) ?? 0;
+      // A key that took the file's text as its own was there already.
+      final int written = ((outcome.data['written'] as int?) ?? 0) -
+          ((outcome.data['own_text_keys'] as List<String>?)?.length ?? 0);
       final int others = fl.languages.length - 1;
       // Only an import that creates keys leaves base text in other locales;
       // --overwrite rewrites the base row and leaves translations alone.
@@ -1445,8 +1447,16 @@ class Operations {
           in (summary['problems'] as List?) ?? const <Object?>[])
         '$p',
     ];
+    final List<String> ownTextKeys = <String>[
+      for (final Object? k
+          in (summary['own_text_keys'] as List?) ?? const <Object?>[])
+        '$k',
+    ];
+    final String ownTextTarget = '${summary['own_text_target'] ?? ''}';
     final Object? pruned = summary['pruned'];
     final Map<String, dynamic> data = <String, dynamic>{
+      if (ownTextKeys.isNotEmpty) 'own_text_keys': ownTextKeys,
+      if (ownTextKeys.isNotEmpty) 'own_text_target': ownTextTarget,
       'written': written,
       'skipped': skipped,
       'unchanged': unchanged,
@@ -1487,6 +1497,15 @@ class Operations {
       hint = ' $skipped key(s) already hold a different value and were kept'
           '${sample.isEmpty ? '' : ' ($sample${skipped > 5 ? ', ...' : ''})'}. '
           'Pass --overwrite to replace them.';
+    }
+    if (ownTextKeys.isNotEmpty) {
+      hint += '\n${ownTextKeys.length} key(s) another platform of the project '
+          'already uses with another text: ${ownTextKeys.join(', ')}. The '
+          'file\'s text is kept as their $ownTextTarget text and the other '
+          'platform keeps its own (`fl show <key>`). Languages the file does '
+          'not translate still hold the other platform\'s text: '
+          '`fl retranslate --target $ownTextTarget` translates them. If the '
+          'two are different strings, rename the key in the app instead.';
     }
     if (problems.isNotEmpty) {
       hint += ' ${problems.length} key(s) could not be imported:\n'
@@ -2222,6 +2241,9 @@ class Operations {
 
     final List<int> ids = <int>[];
     final Map<String, int> perLocale = <String, int>{};
+    // What a dry run names: the count alone hid that "Video" and "OK", as
+    // the catalog had them, were about to be sent with the new keys.
+    final List<Map<String, String>> planned = <Map<String, String>>[];
     // Values that still translate a base text since rewritten. They are sent
     // only when asked for: a corrected typo in the base does not make thirty
     // reviewed translations wrong.
@@ -2260,6 +2282,16 @@ class Operations {
         if (needsWork || (changed && t.isOutdated)) {
           ids.add(t.id);
           n++;
+          planned.add(<String, String>{
+            'locale': l.code,
+            'key': t.key,
+            'value': t.value,
+            'why': t.value.trim().isEmpty
+                ? 'empty'
+                : needsWork
+                    ? 'same as the source'
+                    : 'source changed',
+          });
         }
       }
       if (n > 0) perLocale[l.code] = n;
@@ -2292,6 +2324,7 @@ class Operations {
         <String, dynamic>{
           'pending': ids.length,
           'per_locale': perLocale,
+          if (target == null) 'planned': planned,
           ...outdatedData,
         },
       );

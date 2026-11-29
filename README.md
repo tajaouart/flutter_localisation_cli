@@ -103,7 +103,7 @@ the repository does not ship.
 fl init                                  # first run: token, project, folders, first pull
 fl projects                              # list your projects (name, flavors, locales)
 fl status --project "Chat Bot"           # completion % per locale
-fl add greeting --value "Hello" -t       # add key + AI-translate every other locale
+fl add greeting "Hello" -t               # add key + AI-translate every other locale
 fl show greeting                                 # every locale, target texts, platforms, max lengths
 fl edit greeting --locale fr --value "Bonjour"   # no --locale: the base language
 fl edit done_body --locale fr --value "{arg1} en {arg2} s"   # catalog key by its stem

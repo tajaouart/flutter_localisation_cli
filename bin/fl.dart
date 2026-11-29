@@ -814,7 +814,8 @@ class ProjectsCommand extends Command<int> with _ApiCommand {
 
 class AddCommand extends Command<int> with _ApiCommand {
   AddCommand() {
-    argParser.addOption('value', mandatory: true, help: 'Base-language value.');
+    argParser.addOption('value',
+        help: 'Base-language value; also taken as the word after the key.');
     argParser.addFlag(
       'translate',
       abbr: 't',
@@ -841,13 +842,29 @@ class AddCommand extends Command<int> with _ApiCommand {
       '(one request for every key and locale) — never loop this.';
   @override
   String get invocation =>
-      'fl add <key> --value "<text>" [--translate] [--description "..."] '
+      'fl add <key> ("<text>" | --value "<text>") [--translate] '
+      '[--description "..."] '
       '[--placeholder name:type[:format]] [--platforms ios,angular] '
       '[--max-length ios=40]';
 
   @override
   Future<int> run() async {
     final String key = _requireKey(this);
+    // `fl add invite.title "Invitation code"`, as `fl edit --target` takes
+    // its text: it used to answer "Option value is mandatory" over the help.
+    final List<String> rest = argResults!.rest;
+    final String? option = argResults!['value'] as String?;
+    if (rest.length > 2 || (rest.length == 2 && option != null)) {
+      throw UsageException(
+          'Unexpected argument "${rest[option == null ? 2 : 1]}": one key and '
+          'one text, in quotes.',
+          usage);
+    }
+    final String? value = option ?? (rest.length == 2 ? rest[1] : null);
+    if (value == null) {
+      throw UsageException(
+          'Missing the text of "$key": fl add $key "<text>".', usage);
+    }
     final Map<String, dynamic>? placeholders =
         parsePlaceholderSpecs(argResults!['placeholder'] as List<String>);
     final ({List<String>? platforms, Map<String, int>? maxLength}) settings =
@@ -860,7 +877,7 @@ class AddCommand extends Command<int> with _ApiCommand {
     try {
       final OpResult r = await built.ops.add(
         key,
-        argResults!['value'] as String,
+        value,
         translate: argResults!['translate'] as bool,
         placeholders: placeholders,
         isPlaceholdersEnabled: placeholders == null ? null : true,
@@ -1344,6 +1361,7 @@ class RetranslateCommand extends Command<int> with _ApiCommand {
           stdout.writeln('  ${e.key}: ${e.value} value(s)');
         }
       }
+      _reportPlanned(r);
       _reportWritten(r);
       _reportUnchanged(r);
       _reportFailures(r);
@@ -1353,6 +1371,37 @@ class RetranslateCommand extends Command<int> with _ApiCommand {
       built.client.close();
     }
   }
+}
+
+/// Print what a dry run would send, key by key and grouped by key, so a
+/// value that reads like the source on purpose can be marked checked first.
+void _reportPlanned(final OpResult r) {
+  final List<dynamic> rows =
+      (r.data['planned'] as List<dynamic>?) ?? const <dynamic>[];
+  if (rows.isEmpty) return;
+  final Map<String, List<String>> byKey = <String, List<String>>{};
+  final Map<String, String> text = <String, String>{};
+  for (final dynamic row in rows) {
+    final Map<String, dynamic> m = row as Map<String, dynamic>;
+    (byKey['${m['key']}'] ??= <String>[]).add('${m['locale']}');
+    text['${m['key']}'] = '${m['value']}'.replaceAll(RegExp(r'\s+'), ' ');
+  }
+  const int limit = 60;
+  stdout.writeln('');
+  for (final MapEntry<String, List<String>> e in byKey.entries.take(limit)) {
+    final String shown = text[e.key]!.length > 60
+        ? '${text[e.key]!.substring(0, 59)}…'
+        : text[e.key]!;
+    stdout.writeln('  ${e.key}: "$shown" (${e.value.join(', ')})');
+  }
+  if (byKey.length > limit) {
+    stdout.writeln(
+        '  … and ${byKey.length - limit} more key(s) (use --json for all).');
+  }
+  stdout.writeln(
+      'A value that is right as it is (a name, "OK", "Video"): keep it with '
+      '`fl edit <key> --locale <code> --checked`, or `fl lock <key>` for '
+      'every language.');
 }
 
 /// Print what was written, each beside its source, so a run can be read

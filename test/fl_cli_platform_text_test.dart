@@ -174,6 +174,31 @@ void main() {
     expect(backend.keyPosts.single['max_length'], <String, int>{'ios': 12});
   });
 
+  test('add takes the text after the key, as edit --target does', () async {
+    final Run r =
+        await fl(<String>['add', 'promo', 'Save now', '--platforms', 'ios']);
+    expect(r.code, 0, reason: r.err);
+    expect(backend.keyPosts.single['key'], 'promo');
+    expect(backend.keyPosts.single['base_value'], 'Save now');
+    expect(backend.keyPosts.single['platforms'], <String>['ios']);
+  });
+
+  test('add without a text, or with two, says what is wrong', () async {
+    final Run none = await fl(<String>['add', 'promo', '--platforms', 'ios']);
+    expect(none.code, 64);
+    expect(
+        none.err, startsWith('Missing the text of "promo": fl add promo "<'));
+
+    final Run both = await fl(<String>['add', 'promo', 'Save', '--value', 'x']);
+    expect(both.code, 64);
+    expect(both.err, startsWith('Unexpected argument "Save"'));
+
+    final Run three = await fl(<String>['add', 'promo', 'Save', 'now']);
+    expect(three.code, 64);
+    expect(three.err, startsWith('Unexpected argument "now"'));
+    expect(backend.keyPosts, isEmpty);
+  });
+
   test('an unknown target is a usage error', () async {
     final Run r = await fl(
         <String>['edit', 'running', '--target', 'android', '--value', 'x']);

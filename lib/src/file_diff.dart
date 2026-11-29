@@ -308,6 +308,15 @@ extension CatalogCompare on Operations {
     final Map<String, dynamic> served =
         (jsonDecode(await client.downloadCatalog(projectId, fl.id))
             as Map<String, dynamic>)['strings'] as Map<String, dynamic>;
+    // Keys another platform of the project has and this one does not ship:
+    // the catalog served here leaves them out, so they read as new.
+    final Set<String> elsewhere = project.keysElsewhere(fl);
+    final Map<String, TranslationEntry> sourceRows = <String, TranslationEntry>{
+      for (final LanguageData l in fl.languages)
+        if (l.isBase)
+          for (final TranslationEntry t in l.translations)
+            if (elsewhere.contains(t.key)) t.key: t,
+    };
     final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
     final Set<String> seen = <String>{};
     for (final CatalogTarget t in files) {
@@ -335,6 +344,14 @@ extension CatalogCompare on Operations {
         'file': show(t.localizable.path),
         'keys': local.keys.where((final String k) => k.isNotEmpty).length,
         'added': added,
+        'elsewhere': <String, dynamic>{
+          for (final String key in added)
+            if (sourceRows[key] != null)
+              key: <String, dynamic>{
+                'platforms': sourceRows[key]!.platforms,
+                'text': sourceRows[key]!.value,
+              },
+        },
         'changed': changed,
         'same': same,
       });
@@ -350,6 +367,12 @@ extension CatalogCompare on Operations {
         '${r['file']}: ${r['keys']} key(s)',
         '  ${(r['added'] as List<String>).length} new, not on the service yet'
             '${(r['added'] as List<String>).isEmpty ? '' : ': ${list(r['added'] as List<String>)}'}',
+        if ((r['elsewhere'] as Map<String, dynamic>).isNotEmpty)
+          '  ${(r['elsewhere'] as Map<String, dynamic>).length} of them are '
+              'already on the service for another platform, with its text: '
+              '${list((r['elsewhere'] as Map<String, dynamic>).entries.map((final MapEntry<String, dynamic> e) => '${e.key} (${((e.value as Map<String, dynamic>)['platforms'] as List<String>).join(', ')}: ${jsonEncode((e.value as Map<String, dynamic>)['text'])})'))}. '
+              'Where the catalog says something else, an import keeps its '
+              'text as this platform\'s own.',
         '  ${(r['changed'] as Map<String, List<String>>).length} different'
             '${(r['changed'] as Map<String, List<String>>).isEmpty ? '' : ': ${list((r['changed'] as Map<String, List<String>>).entries.map((final MapEntry<String, List<String>> e) => '${e.key} (${e.value.join(', ')})'))}'}',
         '  ${r['same']} the same.',

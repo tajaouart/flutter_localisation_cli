@@ -158,6 +158,52 @@ void main() {
     expect(r.message, contains('DRY RUN'));
   });
 
+  test('a dry run names each value it would send, and why', () async {
+    final String p = _project(
+      base: <String>['Video', 'Bye', 'Save'],
+      locales: <String, List<Row>>{
+        'fr': <Row>[v('Video'), v(''), v('Enregistrer')],
+        'de': <Row>[v('Video'), v('Tschüss'), v('Speichern', outdated: true)],
+      },
+    );
+    final ({
+      List<List<int>> batches,
+      List<List<int>> checked,
+      MockClient client
+    }) m = _mock(before: p, after: p);
+
+    final OpResult r =
+        await _ops(m.client).retranslate(dryRun: true, changed: true);
+
+    expect(r.data['planned'], <Map<String, String>>[
+      <String, String>{
+        'locale': 'fr',
+        'key': 'k0',
+        'value': 'Video',
+        'why': 'same as the source',
+      },
+      <String, String>{
+        'locale': 'fr',
+        'key': 'k1',
+        'value': '',
+        'why': 'empty'
+      },
+      <String, String>{
+        'locale': 'de',
+        'key': 'k0',
+        'value': 'Video',
+        'why': 'same as the source',
+      },
+      <String, String>{
+        'locale': 'de',
+        'key': 'k2',
+        'value': 'Speichern',
+        'why': 'source changed',
+      },
+    ]);
+    expect(m.batches, isEmpty);
+  });
+
   test('skips keys whose source value is itself empty', () async {
     final String p = _project(
       base: <String>['', 'Save'],

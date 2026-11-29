@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.27.4] - 2026-11-29
+### Added
+- **A project several apps share: a key another platform already has.** `fl diff` says which
+  of a catalog's new keys the service already holds for another platform, with the text it has
+  there. When the texts differ, `fl import` keeps the file's text as this platform's own
+  (`fl show <key>`), the other platform keeps its text, and the command names the keys. Before,
+  the file's text was skipped and the next `fl pull` wrote the other app's text into the file.
+  Needs the service's side of it, live since 2026-11-29.
+- `fl retranslate --dry-run` lists each value it would send, grouped by key, so a value that
+  reads like the source on purpose ("OK", "Video", a name) can be marked checked or locked
+  first.
+- `fl add <key> "<text>"`: the text may follow the key, as it does in `fl edit --target`.
+### Fixed
+- `fl add` without a text answered "Option value is mandatory" above the whole help; it now
+  says which text is missing and shows the command.
+- An import that keeps another platform's key no longer counts it among the new keys still to
+  translate.
+### On the service
+- `fl import --translate` of a String Catalog with one new key sent every en-US row of the
+  project to the translator (493 on one project), and every "OK" and "Video" again at each
+  import. It now sends the new keys and the seeds of earlier imports only; text the file itself
+  brought for a language is left as written.
+- The translator no longer writes a form for zero the source does not have, follows the words
+  the project already uses for a term ("forfait" for a plan, where the other strings say so),
+  and an import counts a key once instead of once per language.
+
 ## [1.27.3] - 2026-11-28
 ### Added
 - **ngx-translate: apps on the messageformat compiler.** A project whose source file writes

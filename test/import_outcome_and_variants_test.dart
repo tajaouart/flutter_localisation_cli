@@ -151,6 +151,32 @@ void main() {
       expect(r.message, contains('2 key(s) already hold a different value'));
     });
 
+    test('a key another platform has keeps the file\'s text as its own',
+        () async {
+      final Map<String, dynamic> response =
+          _summary(written: 3, skipped: 0, unchanged: 0);
+      (response['import'] as Map<String, dynamic>)
+        ..['own_text_keys'] = <String>['a', 'b']
+        ..['own_text_target'] = 'ios';
+      final OpResult r = await _ops(
+        <Map<String, dynamic>>[
+          _lang('fr', <Map<String, dynamic>>[_row(11, 'save', 'Enregistrer')]),
+        ],
+        importResponse: response,
+      ).importArb(threeKeys);
+
+      expect(r.ok, isTrue);
+      expect(
+          r.message,
+          contains('2 key(s) another platform of the project already uses '
+              'with another text: a, b.'));
+      expect(r.message, contains('kept as their ios text'));
+      expect(r.message, contains('`fl retranslate --target ios`'));
+      expect(r.message, contains('The 1 new key(s) hold the base text'),
+          reason: 'the two were on the service already');
+      expect(r.data['own_text_keys'], <String>['a', 'b']);
+    });
+
     test('a clean import carries no hint', () async {
       final OpResult r = await _ops(
         const <Map<String, dynamic>>[],
