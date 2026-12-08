@@ -26,7 +26,8 @@ const String kTrialFr =
     'month{mois} year{an} other{période}}. Annulez dans Réglages → '
     'Identifiant Apple → Abonnements.}}';
 
-({Operations ops, List<Map<String, dynamic>> sent}) _project() {
+({Operations ops, List<Map<String, dynamic>> sent}) _project(
+    {final bool plural = false}) {
   final List<Map<String, dynamic>> sent = <Map<String, dynamic>>[];
   final MockClient mock = MockClient((final http.Request req) async {
     if (req.url.path == '/api/projects/7/') {
@@ -36,6 +37,7 @@ const String kTrialFr =
             'id': id,
             'key': 'trialOffer',
             'value': value,
+            if (plural) 'is_plural_enabled': true,
             if (withPlaceholders)
               'placeholders': <String, dynamic>{
                 'days': <String, dynamic>{'type': 'int'},
@@ -219,6 +221,19 @@ void main() {
           value: kTrialFr.replaceAll('{price}', "'{price}'"));
       expect(r.ok, isFalse);
       expect(r.message, contains('{price}'));
+    });
+  });
+
+  group('a key the service keeps as plural forms', () {
+    test('takes the translation and checks it all the same', () async {
+      final p = _project(plural: true);
+      expect(
+          (await p.ops.edit('trialOffer', 'fr', value: kTrialFr)).ok, isTrue);
+      final OpResult bad = await p.ops.edit('trialOffer', 'fr',
+          value: kTrialFr.replaceAll('year{an}', 'annee{an}'));
+      expect(bad.ok, isFalse);
+      expect(bad.message, contains('annee'));
+      expect(p.sent, hasLength(1));
     });
   });
 }

@@ -1832,6 +1832,17 @@ class Operations {
         text.contains('%${arg.group(1)}\$${spec.substring(1)}');
   }
 
+  static bool _hasChoice(final String text) {
+    try {
+      return IcuShape(parseIcu(text))
+          .uses
+          .values
+          .any((final Set<String> u) => u.any(kIcuChoiceKinds.contains));
+    } on IcuSyntaxError {
+      return false;
+    }
+  }
+
   static bool _isIcu(final String text) {
     try {
       parseIcu(text);
@@ -1847,6 +1858,9 @@ class Operations {
   static String? _icuMismatch(final TranslationEntry base, final String value,
       final String full, final String code,
       {required final bool translation}) {
+    // A key kept as plural forms is compared only when its text is the whole
+    // ICU message; a form on its own would read as a plain sentence.
+    if (base.isPluralEnabled && !_hasChoice(base.value)) return null;
     final List<String>? problems;
     try {
       problems = icuProblems(
@@ -1864,9 +1878,8 @@ class Operations {
         checkAdded: translation,
       );
     } on IcuSyntaxError catch (e) {
-      return 'Value for "$full" [$code] is not a valid ICU message: $e. '
-          'An apostrophe right before a brace quotes it: write \'\' for an '
-          'apostrophe there.';
+      return 'Value for "$full" [$code] is not a valid ICU message: $e.'
+          '${RegExp(r"'[{}]").hasMatch(value) ? ' An apostrophe right before a brace quotes it: write \'\' for an apostrophe there.' : ''}';
     }
     if (problems == null || problems.isEmpty) return null;
     return 'Value for "$full" [$code] ${problems.join('; ')} '
@@ -1998,7 +2011,7 @@ class Operations {
                 t.value.trim().isNotEmpty &&
                 t.value != base.value)
             .length;
-    if (value != null && base != null && !base.isPluralEnabled) {
+    if (value != null && base != null) {
       final String? broken =
           _icuMismatch(base, value, full, code, translation: base.id != id);
       if (broken != null) return OpResult(false, broken);
