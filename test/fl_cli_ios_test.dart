@@ -214,8 +214,8 @@ void main() {
     expect(r.exitCode, 1);
     expect(
         r.stderr as String,
-        contains(
-            r'The API token in $FL_API_TOKEN (flk_live_sta…) was refused'));
+        allOf(contains(r'The API token in $FL_API_TOKEN (flk_live_sta'),
+            contains('was refused'), isNot(contains('flk_live_stale'))));
     expect(r.stderr as String, contains('fl login'));
   });
 

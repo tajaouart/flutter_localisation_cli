@@ -182,8 +182,8 @@ void main() {
       expect(r.code, 1);
       expect(
           r.err,
-          contains(
-              r'The API token in $FL_API_TOKEN (flk_live_rev…) was refused'));
+          allOf(contains(r'The API token in $FL_API_TOKEN (flk_live_rev'),
+              contains('was refused'), isNot(contains('flk_live_revoked'))));
       expectNoTrace(r);
       expect(arbFile('app_en.arb').existsSync(), isFalse);
     });
