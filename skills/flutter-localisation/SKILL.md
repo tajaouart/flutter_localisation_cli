@@ -83,9 +83,11 @@ Read strings with `context.tr.someKey`. `TranslationProvider` must sit below `Ma
 
 A pull refuses when a key exists only on disk. `fl pull --adopt` imports it first, along with the ARBs of the other languages beside the template; `--discard-local` drops it. `fl import app_en.arb` without `--language` imports as the language the file names (`@@locale`, else the file name), not as the base.
 
+A new project: `fl projects create "My app" --platform flutter --languages en,fr` prints its id and, run inside an app, writes it into `flutterlocalisation.json`; then `fl init`.
+
 ## Workflow: Add a language
 
-- [ ] `fl languages add pt-BR -t` (several codes in one command). The backend fills every existing key.
+- [ ] `fl languages add pt-BR -t` (several codes in one command). The backend fills every existing key. Norwegian is `nb` (an old `no` is taken as `nb`), Hebrew `he`, Indonesian `id`; `zh-TW` is added as `zh-Hant`.
 - [ ] `fl sync` (or `fl pull` and regenerate).
 - [ ] `fl native` so iOS and Android advertise the new language (see below).
 

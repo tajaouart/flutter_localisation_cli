@@ -145,3 +145,114 @@ final RegExp _letter = RegExp(r'\p{L}', unicode: true);
 /// digits, symbols or punctuation (`{count}`, `{a} / {b}`, `100%`).
 bool hasTranslatableText(final String value) =>
     _letter.hasMatch(value.replaceAll(_simplePlaceholder, ''));
+
+/// Old or alternative language subtags and the one in use: `no` and `nb` are
+/// one language, Norwegian Bokmål, which Flutter, iOS and Android read as
+/// `nb`.
+const Map<String, String> kLanguageAliases = <String, String>{
+  'no': 'nb',
+  'iw': 'he',
+  'in': 'id',
+  'ji': 'yi',
+  'tl': 'fil',
+};
+
+/// A Chinese region and the script it writes. A new language takes the
+/// script: Flutter's `zh_Hant` and iOS's `zh-Hant` serve Taiwan and Hong
+/// Kong alike.
+const Map<String, String> kImpliedScripts = <String, String>{
+  'zh-TW': 'zh-Hant',
+  'zh-HK': 'zh-Hant',
+  'zh-MO': 'zh-Hant',
+  'zh-CN': 'zh-Hans',
+  'zh-SG': 'zh-Hans',
+};
+
+/// [canonicalize], with an alias language subtag replaced: `no` -> `nb`,
+/// `no-NO` -> `nb-NO`, `iw` -> `he`. Junk comes back untouched.
+String canonicalLanguage(final String code) {
+  final String c = canonicalizeOrKeep(code);
+  final List<String> parts = c.split('-');
+  final String? to = kLanguageAliases[parts.first];
+  if (to == null) return c;
+  return <String>[to, ...parts.skip(1)].join('-');
+}
+
+/// The code a language typed on the command line is added under:
+/// [canonicalLanguage], and a Chinese region as its script.
+String languageToAdd(final String code) {
+  final String c = canonicalLanguage(code);
+  return kImpliedScripts[c] ?? c;
+}
+
+/// One line when [typed] is added under another code, else null.
+String? aliasNote(final String typed) {
+  final String to = languageToAdd(typed);
+  if (to == canonicalizeOrKeep(typed)) return null;
+  return '${canonicalizeOrKeep(typed)} is added as $to, the code Flutter, '
+      'iOS and Android read for it.';
+}
+
+/// The code among [available] that names the language [code] names: the
+/// same spelling first, else an alias (`nb` for `no`). Null when none does.
+String? projectSpelling(final String code, final Iterable<String> available) {
+  final String c = canonicalizeOrKeep(code);
+  for (final String a in available) {
+    if (canonicalizeOrKeep(a) == c) return a;
+  }
+  final String wanted = canonicalLanguage(code);
+  for (final String a in available) {
+    if (canonicalLanguage(a) == wanted) return a;
+  }
+  return null;
+}
+
+/// The languages [codes] holds in two spellings (`no` and `nb`), each group
+/// in the order of [codes]. A region and its script (`zh-TW`, `zh-Hant`)
+/// can be meant as two languages and are not counted.
+List<List<String>> mixedAliases(final Iterable<String> codes) {
+  final Map<String, List<String>> by = <String, List<String>>{};
+  for (final String c in codes) {
+    by.putIfAbsent(canonicalLanguage(c), () => <String>[]).add(c);
+  }
+  return <List<String>>[
+    for (final List<String> g in by.values)
+      if (g.length > 1) g,
+  ];
+}
+
+/// What to say about the language codes of a project: two spellings of one
+/// language, or an alias where the platforms read another code. Files are
+/// never renamed for it; the warning says what to do.
+List<String> aliasWarnings(final Iterable<String> codes) {
+  final List<List<String>> mixed = mixedAliases(codes);
+  final Set<String> inMixed = <String>{for (final g in mixed) ...g};
+  return <String>[
+    for (final List<String> g in mixed)
+      '${g.join(' and ')} are one language under two codes, each with its '
+          'own strings. Flutter, iOS and Android read '
+          '${canonicalLanguage(g.first)}: keep that one and remove the other '
+          '(`fl languages remove <code>`) once its strings are in it.',
+    for (final String c in codes)
+      if (!inMixed.contains(c) && canonicalLanguage(c) != canonicalizeOrKeep(c))
+        '$c is an old code for ${canonicalLanguage(c)}, the one Flutter, iOS '
+            'and Android read. Its files keep the name $c; to move to '
+            '${canonicalLanguage(c)}, add it, copy the strings over and '
+            'remove $c.',
+  ];
+}
+
+/// The `_`-joined tag the file of [code] is named with: its own, unless a
+/// file only exists under an old spelling of the language (`app_no.arb`
+/// for `nb`), which keeps working and keeps its name.
+String fileTagFor(final String code, final bool Function(String tag) exists) {
+  final String own = canonicalizeOrKeep(code).replaceAll('-', '_');
+  if (exists(own)) return own;
+  final List<String> parts = canonicalizeOrKeep(code).split('-');
+  for (final MapEntry<String, String> a in kLanguageAliases.entries) {
+    if (a.value != parts.first) continue;
+    final String old = <String>[a.key, ...parts.skip(1)].join('_');
+    if (exists(old)) return old;
+  }
+  return own;
+}

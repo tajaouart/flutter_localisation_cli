@@ -240,6 +240,13 @@ class FakeBackend {
 
   /// Keys deleted through `/translation_keys/delete/`, in order.
   final List<String> deletedKeys = <String>[];
+
+  /// Bodies of `POST /api/projects/create/`; with [createRefused] the
+  /// service answers as one that predates project creation with a token.
+  final List<Map<String, dynamic>> createdProjects = <Map<String, dynamic>>[];
+  bool createRefused = false;
+  bool createIgnoresLanguages = false;
+
   final List<String> requests = <String>[];
 
   String get url => 'http://127.0.0.1:${_server.port}';
@@ -431,6 +438,34 @@ class FakeBackend {
                 'inherited_from': null,
               },
           ],
+        }));
+      }
+    } else if (req.method == 'POST' && path == '/api/projects/create/') {
+      final Map<String, dynamic> body =
+          jsonDecode(await utf8.decoder.bind(req).join())
+              as Map<String, dynamic>;
+      if (createRefused) {
+        res.statusCode = HttpStatus.forbidden;
+        res.write(jsonEncode(<String, String>{
+          'status': 'error',
+          'message': 'This endpoint cannot be accessed with an API token.',
+        }));
+      } else {
+        createdProjects.add(body);
+        languages = <String>[
+          body['base_language'] as String,
+          if (!createIgnoresLanguages)
+            ...((body['languages'] as List<dynamic>?) ?? const <dynamic>[])
+                .cast<String>(),
+        ];
+        platforms = (body['platforms'] as List<dynamic>).cast<String>();
+        res.statusCode = HttpStatus.created;
+        res.write(jsonEncode(<String, dynamic>{
+          'status': 'success',
+          'project_id': 7,
+          'flavor_id': 3,
+          'platforms': platforms,
+          if (!createIgnoresLanguages) 'languages': languages,
         }));
       }
     } else if (req.method == 'POST' && path == '/api/add-language/') {

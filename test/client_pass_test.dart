@@ -48,7 +48,8 @@ Operations _ops(final MockClient mock, final List<String> progress) =>
       budget: CallBudget.disabled(),
     )
       ..onProgress = progress.add
-      ..jobPollInterval = Duration.zero;
+      ..jobPollInterval = Duration.zero
+      ..jobStateDir = Directory.systemTemp.createTempSync('fl_jobs');
 
 final String _arb =
     jsonEncode(<String, dynamic>{'@@locale': 'en', 'a': 'A', 'b': 'B'});
@@ -125,9 +126,10 @@ void main() {
     expect(r.message, contains('1 came back identical to the source'));
     expect(r.message, isNot(contains('failed')));
     expect(progress, <String>[
-      'Translating 2 locale-string(s) on the server...',
+      'Translating 2 locale-string(s) on the server... Stopping this command '
+          'leaves the job running; the same command again picks it up.',
       'Translation job queued...',
-      'Translating: 1/2',
+      'Translating 1/2 (50%), estimating the time left',
     ]);
   });
 

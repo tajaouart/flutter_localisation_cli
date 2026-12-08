@@ -491,4 +491,106 @@ void main() {
     expect((many.data['failures'] as List<dynamic>).join(' '),
         contains('remaining 2 locale(s) were not attempted'));
   });
+
+  group('language aliases', () {
+    test('adding no adds nb and says why', () async {
+      final Map<String, List<String>> present = <String, List<String>>{};
+      final List<String> posted = <String>[];
+      final List<String> progress = <String>[];
+      final MockClient mock = MockClient((final http.Request req) async {
+        if (req.url.path == '/api/add-languages/') {
+          return http.Response('{"detail": "Not found."}', 404);
+        }
+        if (req.url.path == '/api/projects/7/') {
+          return http.Response(_project(keys: 1, extra: present), 200);
+        }
+        final String code = (jsonDecode(req.body)
+            as Map<String, dynamic>)['languageCode'] as String;
+        posted.add(code);
+        present[code] = <String>['t'];
+        return http.Response('{}', 200);
+      });
+      final OpResult r = await (Operations(
+              ManagementClient(
+                  baseUrl: 'http://t', token: 'x', httpClient: mock),
+              7,
+              flavor: 'default',
+              budget: CallBudget.disabled())
+            ..onProgress = progress.add)
+          .addLanguages(<String>['no', 'iw']);
+      expect(r.ok, isTrue, reason: r.message);
+      expect(posted, <String>['nb', 'he']);
+      expect(progress.join('\n'), contains('no is added as nb'));
+    });
+
+    test('a language the project holds in another spelling is not added again',
+        () async {
+      final List<String> posted = <String>[];
+      final MockClient mock = MockClient((final http.Request req) async {
+        if (req.url.path == '/api/projects/7/') {
+          return http.Response(
+              _project(keys: 1, extra: <String, List<String>>{
+                'no': <String>['t']
+              }),
+              200);
+        }
+        posted.add(req.url.path);
+        return http.Response('{}', 200);
+      });
+      final OpResult r = await Operations(
+              ManagementClient(
+                  baseUrl: 'http://t', token: 'x', httpClient: mock),
+              7,
+              flavor: 'default',
+              budget: CallBudget.disabled())
+          .addLanguages(<String>['nb']);
+      expect(r.ok, isFalse);
+      expect(r.message + r.data.toString(), contains('"no"'));
+      expect(posted, isEmpty);
+    });
+
+    test('edit --locale nb writes the no row of a project holding no',
+        () async {
+      final List<String> paths = <String>[];
+      final MockClient mock = MockClient((final http.Request req) async {
+        if (req.url.path == '/api/projects/7/') {
+          return http.Response(
+              _project(keys: 1, extra: <String, List<String>>{
+                'no': <String>['t']
+              }),
+              200);
+        }
+        paths.add(req.url.path);
+        return http.Response('{"id": 1000}', 200);
+      });
+      final OpResult r = await Operations(
+              ManagementClient(
+                  baseUrl: 'http://t', token: 'x', httpClient: mock),
+              7,
+              flavor: 'default',
+              budget: CallBudget.disabled())
+          .edit('k0', 'nb', value: 'hei');
+      expect(r.ok, isTrue, reason: r.message);
+      expect(paths.single, contains('1000'));
+    });
+
+    test('languages list warns about two spellings of one language', () async {
+      final MockClient mock =
+          MockClient((final http.Request req) async => http.Response(
+              _project(keys: 1, extra: <String, List<String>>{
+                'no': <String>['t'],
+                'nb': <String>['t'],
+              }),
+              200));
+      final OpResult r = await Operations(
+              ManagementClient(
+                  baseUrl: 'http://t', token: 'x', httpClient: mock),
+              7,
+              flavor: 'default',
+              budget: CallBudget.disabled())
+          .listLanguages();
+      expect((r.data['warnings'] as List<String>).single,
+          allOf(contains('no'), contains('nb')));
+    });
+  });
 }

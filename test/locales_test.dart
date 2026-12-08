@@ -2,6 +2,68 @@ import 'package:flutter_localisation_cli/src/locales.dart';
 import 'package:test/test.dart';
 
 void main() {
+  group('language aliases', () {
+    // The "canonicalize" vectors of the shared locale spec
+    // (_spikes/locale-spec/locale_resolution_vectors.json).
+    const List<List<String>> vectors = <List<String>>[
+      <String>['nb_no', 'nb-NO'],
+      <String>['ZH-hant-tw', 'zh-Hant-TW'],
+      <String>['es_419', 'es-419'],
+      <String>['iw', 'he'],
+      <String>['in', 'id'],
+      <String>['tl', 'fil'],
+      <String>['no', 'nb'],
+      <String>['no-NO', 'nb-NO'],
+      <String>['pt_br', 'pt-BR'],
+      <String>['zh-TW', 'zh-TW'],
+      <String>['en', 'en'],
+    ];
+
+    test('canonicalLanguage follows the shared vectors', () {
+      for (final List<String> v in vectors) {
+        expect(canonicalLanguage(v[0]), v[1], reason: v[0]);
+      }
+      expect(canonicalLanguage('ji'), 'yi');
+      expect(canonicalLanguage('nn'), 'nn');
+    });
+
+    test('a new language takes the code Flutter, iOS and Android read', () {
+      expect(languageToAdd('no'), 'nb');
+      expect(languageToAdd('iw'), 'he');
+      expect(languageToAdd('zh-TW'), 'zh-Hant');
+      expect(languageToAdd('zh_cn'), 'zh-Hans');
+      expect(languageToAdd('zh-HK'), 'zh-Hant');
+      expect(languageToAdd('zh-Hant-TW'), 'zh-Hant-TW');
+      expect(languageToAdd('pt_br'), 'pt-BR');
+      expect(aliasNote('no'), contains('nb'));
+      expect(aliasNote('fr'), isNull);
+    });
+
+    test('a code the project holds in another spelling is that one', () {
+      expect(projectSpelling('nb', <String>['en', 'no']), 'no');
+      expect(projectSpelling('no', <String>['en', 'nb']), 'nb');
+      expect(projectSpelling('he', <String>['en', 'iw']), 'iw');
+      expect(projectSpelling('nb', <String>['en', 'no', 'nb']), 'nb');
+      expect(projectSpelling('pt_br', <String>['pt-BR']), 'pt-BR');
+      expect(projectSpelling('fr', <String>['en']), isNull);
+    });
+
+    test('a project holding two spellings of one language is named', () {
+      expect(
+          mixedAliases(<String>['en', 'no', 'nb', 'he', 'iw', 'fr']),
+          <List<String>>[
+            <String>['no', 'nb'],
+            <String>['he', 'iw'],
+          ]);
+      expect(mixedAliases(<String>['en', 'nb', 'zh-Hant', 'zh-TW']), isEmpty);
+      expect(aliasWarnings(<String>['en', 'no', 'nb']).single,
+          allOf(contains('no'), contains('nb'), contains('Flutter')));
+      expect(aliasWarnings(<String>['en', 'no']).single,
+          allOf(contains('nb'), contains('file')));
+      expect(aliasWarnings(<String>['en', 'nb']), isEmpty);
+    });
+  });
+
   group('inferArbLocale', () {
     test('@@locale wins over the file name', () {
       expect(

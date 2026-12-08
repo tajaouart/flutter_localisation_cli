@@ -102,6 +102,9 @@ the repository does not ship.
 ```bash
 fl init                                  # first run: token, project, folders, first pull
 fl projects                              # list your projects (name, flavors, locales)
+fl projects create "My app" --platform flutter --languages en,fr,nb
+                                         # new project (token with projects:create); in an
+                                         # app, its id goes into flutterlocalisation.json
 fl status --project "Chat Bot"           # completion % per locale
 fl add greeting "Hello" -t               # add key + AI-translate every other locale
 fl show greeting                                 # every locale, target texts, platforms, max lengths

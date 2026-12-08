@@ -15,7 +15,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
-String _project() => jsonEncode(<String, dynamic>{
+String _project({final String other = 'zh-Hant'}) =>
+    jsonEncode(<String, dynamic>{
       'id': 7,
       'name': 'P',
       'flavors': <Map<String, dynamic>>[
@@ -50,7 +51,7 @@ String _project() => jsonEncode(<String, dynamic>{
             },
             <String, dynamic>{
               'id': 2,
-              'code': 'zh-Hant',
+              'code': other,
               'is_base_language': false,
               'translations': <Map<String, dynamic>>[
                 <String, dynamic>{
@@ -77,10 +78,10 @@ String _project() => jsonEncode(<String, dynamic>{
       ],
     });
 
-Operations _ops() {
+Operations _ops({final String other = 'zh-Hant'}) {
   final MockClient mock =
       MockClient((final http.Request req) async => http.Response(
-            _project(),
+            _project(other: other),
             200,
             // Without the charset, http decodes the body as latin-1 and every
             // non-ASCII translation in the fixture becomes mojibake.
@@ -105,6 +106,24 @@ void main() {
     expect(File('${tmp.path}/app_en_US.arb').existsSync(), isTrue);
     expect(File('${tmp.path}/app_zh_Hant.arb').existsSync(), isTrue);
     expect(r.data['template'], 'app_en_US.arb');
+  });
+
+  test('a language the app already ships under an old code keeps its file',
+      () async {
+    File('${tmp.path}/app_no.arb').writeAsStringSync('{"@@locale": "no"}');
+    final OpResult r = await _ops(other: 'nb').exportArbs(tmp.path);
+    expect(r.ok, isTrue);
+    expect(File('${tmp.path}/app_nb.arb').existsSync(), isFalse);
+    final Map<String, dynamic> no =
+        jsonDecode(File('${tmp.path}/app_no.arb').readAsStringSync())
+            as Map<String, dynamic>;
+    expect(no['@@locale'], 'no');
+    expect(no['hello'], '你好');
+  });
+
+  test('a new language is written under its own code', () async {
+    await _ops(other: 'nb').exportArbs(tmp.path);
+    expect(File('${tmp.path}/app_nb.arb').existsSync(), isTrue);
   });
 
   test('every file carries @@locale so the locale is never guessed', () async {

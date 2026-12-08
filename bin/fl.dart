@@ -32,6 +32,7 @@ import 'package:flutter_localisation_cli/src/file_diff.dart';
 import 'package:flutter_localisation_cli/src/glossary.dart';
 import 'package:flutter_localisation_cli/src/guard.dart';
 import 'package:flutter_localisation_cli/src/init_detect.dart';
+import 'package:flutter_localisation_cli/src/job_progress.dart';
 import 'package:flutter_localisation_cli/src/l10n_doctor.dart';
 import 'package:flutter_localisation_cli/src/locales.dart';
 import 'package:flutter_localisation_cli/src/management_client.dart';
@@ -113,11 +114,13 @@ Future<void> main(final List<String> args) async {
       stdout.writeln('fl $kCliVersion');
       exit(0);
     }
-    // `fl style`, `fl languages` and `fl glossary` on their own show what is
-    // there, where CommandRunner would answer "Missing subcommand".
+    // `fl style`, `fl languages`, `fl glossary` and `fl projects` on their
+    // own show what is there, where CommandRunner would answer "Missing
+    // subcommand".
     final ArgResults? group = top.command;
     if (group != null &&
-        const <String>{'style', 'languages', 'glossary'}.contains(group.name) &&
+        const <String>{'style', 'languages', 'glossary', 'projects'}
+            .contains(group.name) &&
         group.command == null &&
         group.rest.isEmpty &&
         !(group['help'] as bool)) {
@@ -135,7 +138,10 @@ Future<void> main(final List<String> args) async {
     stderr.writeln('${e.message}\n\n${_usageFor(runner, args)}');
     exit(64);
   } on ManagementException catch (e) {
-    stderr.writeln('Error: ${e.message}');
+    final Credentials? creds = _credentials;
+    stderr.writeln(e is ApiException && e.isAuth && creds != null
+        ? 'Error: ${creds.refusedMessage(e.message)}'
+        : 'Error: ${e.message}');
     // A refused version already names the update in its message.
     if (e is ApiException && e.isClientOutdated) exit(1);
     _announceUpdate();
@@ -152,13 +158,10 @@ Future<void> main(final List<String> args) async {
       stderr
           .writeln('Hint: your token may lack the required scope, or the plan '
               'limit was reached.');
-    } else if (e is ApiException && e.isAuth) {
-      final String from =
-          _tokenSource == null ? 'The token' : 'The token from $_tokenSource';
-      stderr.writeln(
-          'Hint: $from was rejected: revoked, expired, or made for another '
-          'workspace. Create one in the dashboard (workspace → API tokens) and '
-          'run `fl login --token flk_live_...`, or set \$FL_API_TOKEN.');
+    } else if (e is ApiException && e.isAuth && creds == null) {
+      stderr.writeln('Hint: the token was refused: revoked, expired, or made '
+          'for another workspace. Create one at $kApiKeysUrl and run '
+          '`fl login --token flk_live_...`, or set \$FL_API_TOKEN.');
     }
     exit(1);
   }
@@ -260,8 +263,8 @@ void _writeRowErrors(final ApiException e) {
 }
 
 /// Shared helpers for commands that talk to the API.
-/// Where the last resolved token came from, named in the 401 hint.
-String? _tokenSource;
+/// The last resolved token, named with where it came from on a 401.
+Credentials? _credentials;
 
 mixin _ApiCommand on Command<int> {
   bool get jsonOut => (globalResults?['json'] as bool?) ?? false;
@@ -276,7 +279,7 @@ mixin _ApiCommand on Command<int> {
       baseUrl: cfg.baseUrl,
       tokenFile: cfg.tokenFile,
     );
-    _tokenSource = creds.source;
+    _credentials = creds;
     final ManagementClient client = ManagementClient(
         baseUrl: cfg.baseUrl, token: creds.token, reuseProjectReads: true);
     narrowToRepo(client, cfg, stderr.writeln);
@@ -286,6 +289,18 @@ mixin _ApiCommand on Command<int> {
   /// Live progress goes to stderr, so `--json` output on stdout stays clean.
   void Function(String)? get _progressSink =>
       jsonOut ? null : (final String line) => stderr.writeln(line);
+
+  /// A translation job's progress: one line written over at a terminal, a
+  /// line now and then in a log.
+  JobProgress? get _jobProgress {
+    if (jsonOut) return null;
+    final bool tty = stderr.hasTerminal;
+    return JobProgress(
+      tty: tty,
+      write: tty ? stderr.write : stderr.writeln,
+      width: tty ? stderr.terminalColumns : 100,
+    );
+  }
 
   /// Resolve the target project (by id/name, or the sole project) and build [Operations].
   Future<({ManagementClient client, Operations ops, String projectName})> build(
@@ -304,7 +319,8 @@ mixin _ApiCommand on Command<int> {
       return (
         client: client,
         ops: Operations(client, cfg.projectId!, flavor: flavor)
-          ..onProgress = _progressSink,
+          ..onProgress = _progressSink
+          ..jobProgress = _jobProgress,
         projectName: cfg.project ?? 'project ${cfg.projectId}',
       );
     }
@@ -320,7 +336,8 @@ mixin _ApiCommand on Command<int> {
     return (
       client: client,
       ops: Operations(client, target.projectId, flavor: target.flavor)
-        ..onProgress = _progressSink,
+        ..onProgress = _progressSink
+        ..jobProgress = _jobProgress,
       projectName: target.projectName,
     );
   }
@@ -372,10 +389,9 @@ class LoginCommand extends Command<int> {
             '✓ $baseUrl accepts the token (${projects.length} project(s)).');
       } on ApiException catch (e) {
         if (!e.isAuth) rethrow;
-        stderr.writeln(
-            'Error: $baseUrl rejected the token (HTTP 401). Nothing saved. '
-            'Create one in the dashboard (workspace → API tokens), or pass '
-            '--no-verify to store it anyway.');
+        stderr
+            .writeln('Error: ${Credentials(token).refusedMessage(e.message)}\n'
+                'Nothing saved. Pass --no-verify to store it anyway.');
         return 1;
       } finally {
         client.close();
@@ -386,8 +402,6 @@ class LoginCommand extends Command<int> {
     return 0;
   }
 }
-
-const String kDashboardUrl = 'https://app.flutterlocalisation.com';
 
 /// First run on a repository: token, project, folders, then the first pull.
 ///
@@ -496,16 +510,17 @@ class InitCommand extends Command<int> with _ApiCommand {
         stderr.writeln('No token given.');
         return 1;
       }
-      creds = Credentials(pasted, source: 'the prompt');
+      creds =
+          Credentials(pasted, source: 'the prompt', origin: TokenOrigin.prompt);
     }
-    _tokenSource = creds.source;
+    _credentials = creds;
     final ManagementClient client =
         ManagementClient(baseUrl: baseUrl, token: creds.token);
 
     try {
       // 2. Project, then flavor.
       final List<ProjectSummary> projects = await client.listProjects();
-      if (creds.source == 'the prompt') {
+      if (creds.origin == TokenOrigin.prompt) {
         Credentials.save(creds.token, baseUrl: baseUrl);
         stdout.writeln('✓ Token saved for $baseUrl.');
       }
@@ -750,9 +765,22 @@ class InitCommand extends Command<int> with _ApiCommand {
   }
 }
 
-class ProjectsCommand extends Command<int> with _ApiCommand {
+class ProjectsCommand extends Command<int> {
+  ProjectsCommand() {
+    addSubcommand(ProjectsListCommand());
+    addSubcommand(ProjectsCreateCommand());
+  }
+
   @override
   String get name => 'projects';
+  @override
+  String get description =>
+      'List the projects (and flavors) you can access, or create one.';
+}
+
+class ProjectsListCommand extends Command<int> with _ApiCommand {
+  @override
+  String get name => 'list';
   @override
   String get description => 'List the projects (and flavors) you can access.';
 
@@ -809,6 +837,186 @@ class ProjectsCommand extends Command<int> with _ApiCommand {
     } finally {
       client.close();
     }
+  }
+}
+
+class ProjectsCreateCommand extends Command<int> with _ApiCommand {
+  ProjectsCreateCommand() {
+    argParser
+      ..addMultiOption('platform',
+          help: 'What the project ships to: flutter, ios, angular, ngx '
+              '(several allowed, comma separated). Default: what this '
+              'repository shows, else flutter.')
+      ..addMultiOption('languages',
+          help: 'Its languages, comma separated (en,fr,nb). The first is the '
+              'base unless --base-language names it.')
+      ..addOption('base-language',
+          help: 'The language the strings are written in (default: the first '
+              'of --languages, else en).')
+      ..addFlag('write-config',
+          defaultsTo: null,
+          help: 'Point $kProjectConfigName at the new project. Default: when '
+              'it names no project yet; --no-write-config leaves it alone.');
+  }
+
+  @override
+  String get name => 'create';
+  @override
+  String get description =>
+      'Create a project with its languages and print its id.';
+  @override
+  String get invocation => 'fl projects create <name> [--platform flutter] '
+      '[--languages en,fr,nb] [--base-language en]';
+
+  @override
+  Future<int> run() async {
+    final String name = argResults!.rest.join(' ').trim();
+    if (name.isEmpty) {
+      throw UsageException(
+          'Missing <name>, e.g. `fl projects create "My app" --languages en,fr`.',
+          usage);
+    }
+    final ProjectConfig cfg = loadProject();
+    final List<String> typed =
+        splitLocaleArgs(argResults!['languages'] as List<String>);
+    final String? givenBase = argResults!['base-language'] as String?;
+    final String base =
+        languageToAdd(givenBase ?? (typed.isNotEmpty ? typed.first : 'en'));
+    for (final String code in <String>[
+      if (givenBase != null) givenBase,
+      ...typed,
+    ]) {
+      final String? note = aliasNote(code);
+      if (note != null) stderr.writeln(note);
+    }
+    final List<String> others = <String>[
+      for (final String c in typed.map(languageToAdd).toSet())
+        if (c != base) c,
+    ];
+    final List<AppPlatform> platforms;
+    try {
+      final List<String> given =
+          parsePlatformList(argResults!['platform'] as List<String>);
+      platforms = given.isNotEmpty
+          ? <AppPlatform>[
+              for (final String w in given) AppPlatform.fromWire(w)!,
+            ]
+          : _platformsHere(cfg);
+    } on ArgumentError catch (e) {
+      throw UsageException('${e.message}', usage);
+    }
+
+    if (dryRun) {
+      stdout.writeln('DRY RUN: would create "$name" '
+          '(${platformLabels(platforms)}), base $base'
+          '${others.isEmpty ? '' : ', with ${others.join(', ')}'}.');
+      return 0;
+    }
+
+    final ManagementClient client = buildClient(cfg);
+    try {
+      final List<ProjectSummary> before = await client.listProjects();
+      final ProjectSummary? same = before
+          .where((final ProjectSummary p) =>
+              p.name.toLowerCase() == name.toLowerCase())
+          .firstOrNull;
+      if (same != null) {
+        stderr.writeln('A project named "${same.name}" already exists '
+            '(id ${same.id}). Pick another name, or use it: '
+            '`fl init --project ${same.id}`.');
+        return 1;
+      }
+      final Map<String, dynamic> created;
+      try {
+        created = await client.createProject(name,
+            baseLanguage: base, platforms: platforms, languages: others);
+      } on ApiException catch (e) {
+        if (!e.isForbidden || e.isScopeRefusal) rethrow;
+        stderr.writeln('Error: ${e.message}\n'
+            'This service does not create projects with an API token yet. '
+            'Create it in the dashboard ($kDashboardUrl/projects), then '
+            '`fl languages add ${others.join(' ')}` and `fl init`.');
+        return 1;
+      }
+      final int id = (created['project_id'] as num).toInt();
+      if (!jsonOut) {
+        stdout.writeln('✓ Created "$name" (id $id, '
+            '${platformLabels(platforms)}), base $base.');
+      }
+      OpResult? added;
+      final Object? held = created['languages'];
+      if (held is List) {
+        if (!jsonOut && held.length > 1) {
+          stdout.writeln('Languages: ${held.join(', ')}.');
+        }
+      } else if (others.isNotEmpty) {
+        // A service from before languages were taken at creation.
+        final Operations ops = Operations(client, id)
+          ..onProgress = _progressSink
+          ..jobProgress = _jobProgress;
+        added = await ops.addLanguages(others);
+        if (!jsonOut) stdout.writeln(added.message);
+      }
+      final String? configNote = _pointConfigAt(cfg, name, id);
+      if (configNote != null) stderr.writeln(configNote);
+      if (jsonOut) {
+        stdout.writeln(
+            const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
+          'ok': added?.ok ?? true,
+          'id': id,
+          'name': name,
+          'platforms': platformWires(platforms),
+          'base': base,
+          'languages':
+              held is List ? held.cast<String>() : <String>[base, ...others],
+          if (added != null) 'added': added.data['results'],
+        }));
+      }
+      return (added?.ok ?? true) ? 0 : 1;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// The platforms this repository shows, else Flutter.
+  List<AppPlatform> _platformsHere(final ProjectConfig cfg) {
+    if (cfg.platforms != null) return cfg.platforms!;
+    final Map<AppPlatform, String> seen =
+        detectRepoPlatforms(cfg.root ?? Directory.current.path);
+    return seen.isEmpty
+        ? const <AppPlatform>[AppPlatform.flutter]
+        : seen.keys.toList();
+  }
+
+  /// Writes the new project into the config this command read, when there
+  /// is one and it names no other project (or --write-config says so).
+  /// Says what it did or why not; null when there is no config.
+  String? _pointConfigAt(
+      final ProjectConfig cfg, final String name, final int id) {
+    final String? named = globalResults?['config'] as String?;
+    if (cfg.root == null && named == null) {
+      return 'Next, in the app\'s folder: `fl init --project $id`.';
+    }
+    final File file = File(named ?? path.join(cfg.root!, kProjectConfigName));
+    final bool? wanted = argResults!['write-config'] as bool?;
+    final bool other = (cfg.projectId != null && cfg.projectId != id) ||
+        (cfg.project != null &&
+            cfg.project!.toLowerCase() != name.toLowerCase());
+    if (wanted == false) return null;
+    if (other && wanted != true) {
+      return '${file.path} names project '
+          '"${cfg.project ?? cfg.projectId}"; it was left alone. Pass '
+          '--write-config to point it at "$name".';
+    }
+    final Map<String, dynamic> doc =
+        jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    doc['project'] = name;
+    doc['project_id'] = id;
+    if (doc.containsKey('flavor')) doc['flavor'] = 'Default';
+    doc.remove('locales');
+    file.writeAsStringSync(
+        '${const JsonEncoder.withIndent('  ').convert(doc)}\n');
+    return 'Wrote project "$name" (id $id) into ${file.path}.';
   }
 }
 
@@ -911,7 +1119,9 @@ class ImportCommand extends Command<int> with _ApiCommand {
       'translate',
       abbr: 't',
       negatable: false,
-      help: 'AI-translate the other locales after import (one batch pass).',
+      help: 'AI-translate the other locales after import (one batch pass). '
+          'Stopped halfway, the same command again follows the job the '
+          'service kept running.',
     );
     argParser.addFlag(
       'prune',
@@ -1639,6 +1849,9 @@ class StatusCommand extends Command<int> with _ApiCommand {
           '(${m['translated_percent'] ?? m['percent']}%)$gap$old$check$long',
         );
       }
+      for (final Object? w in (r.data['warnings'] as List?) ?? const []) {
+        stdout.writeln('  ⚠ $w');
+      }
       if (catalogs.isNotEmpty) {
         stdout.writeln('\nString Catalogs:');
         for (final Map<String, dynamic> c in catalogs) {
@@ -1736,6 +1949,9 @@ class LanguagesListCommand extends Command<int> with _ApiCommand {
         stdout.writeln(
             '  ${m['locale']}$tag: ${m['filled']}/${m['keys']} filled'
             '${m['here'] == false ? '  (not shipped by this repository)' : ''}');
+      }
+      for (final Object? w in (r.data['warnings'] as List?) ?? const []) {
+        stdout.writeln('  ⚠ $w');
       }
       return 0;
     } finally {

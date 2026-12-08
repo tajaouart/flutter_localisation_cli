@@ -13,6 +13,8 @@ import 'package:flutter_localisation_cli/src/angular.dart';
 import 'package:flutter_localisation_cli/src/call_budget.dart';
 import 'package:flutter_localisation_cli/src/exceptions.dart';
 import 'package:flutter_localisation_cli/src/file_diff.dart';
+import 'package:flutter_localisation_cli/src/icu.dart';
+import 'package:flutter_localisation_cli/src/job_progress.dart';
 import 'package:flutter_localisation_cli/src/locales.dart';
 import 'package:flutter_localisation_cli/src/management_client.dart';
 import 'package:flutter_localisation_cli/src/ngx.dart';
@@ -143,6 +145,18 @@ class Operations {
 
   /// Between two polls of a queued translation job.
   Duration jobPollInterval = const Duration(seconds: 3);
+
+  /// How long a job may show no progress before it is taken for lost: a
+  /// worker that died leaves its last state behind for good.
+  Duration jobStallTimeout = const Duration(minutes: 10);
+
+  /// Where a queued translation job is remembered until it ends, so a run
+  /// stopped halfway is followed again by the next one instead of importing
+  /// and queueing the same rows a second time. Null: the user's cache.
+  Directory? jobStateDir;
+
+  /// How a job's progress is shown. Null: lines through [onProgress].
+  JobProgress? jobProgress;
 
   /// Rows per AI batch request — one full parallel round on the server.
   ///
@@ -834,9 +848,8 @@ class Operations {
       for (final LanguageData l in fl.languages)
         if (l.code != baseCode) l.code,
     ];
-    final String? match = others
-        .where((final String c) => canonicalizeOrKeep(c) == inferred.code)
-        .firstOrNull;
+    // app_no.arb on a project holding nb is that language.
+    final String? match = projectSpelling(inferred.code, others);
     if (match == null) {
       // A three-letter word at the end of a file name is more often a word
       // (`keys_new.arb`, `strings_add.arb`) than a language.
@@ -991,6 +1004,17 @@ class Operations {
     final String? baseCodeBefore = project.baseLanguage(flavor)?.code;
     final bool targetsBaseLanguage =
         languageCode == null || languageCode == baseCodeBefore;
+    final File? jobFile = translate
+        ? _jobFile('$lang|${fileName ?? ''}|$overwrite|$prune', arbContent)
+        : null;
+    final Map<String, dynamic>? resumed =
+        jobFile == null ? null : await _resumeJob(jobFile);
+    if (resumed != null) {
+      return _withLanguages(
+          _serverTranslation(resumed, '${resumed['phrase']}', '',
+              <String, dynamic>{}, keyCount),
+          arbContent);
+    }
     final Map<String, dynamic> importResponse = await client.importArb(
         projectId, fl.id, lang, arbContent,
         overwriteExisting: overwrite,
@@ -1041,38 +1065,15 @@ class Operations {
     Object? serverSide = importResponse['translation'];
     if (serverSide is Map<String, dynamic> &&
         serverSide['status'] == 'queued') {
-      serverSide = await _awaitTranslationJob(serverSide);
+      if (jobFile != null) _saveJob(jobFile, serverSide, outcome.phrase);
+      serverSide = await _awaitTranslationJob(serverSide, saved: jobFile);
     }
     if (serverSide is Map<String, dynamic> &&
         serverSide['status'] != 'too_large') {
-      final int filled = (serverSide['translated'] as int?) ?? 0;
-      final int failedRows = (serverSide['failed'] as int?) ?? 0;
-      final int identical = (serverSide['identical'] as int?) ?? 0;
-      final int realFailures = failedRows - identical;
-      final bool ok = serverSide['status'] != 'error';
-      final List<String> notes = <String>[
-        if (identical > 0)
-          '$identical came back identical to the source and were left for '
-              'review (names and loanwords read the same; lock or add them to '
-              'the glossary so they are not sent again)',
-        if (realFailures > 0) '$realFailures failed',
-      ];
-      return OpResult(
-        ok,
-        ok
-            ? '${outcome.phrase} and translated $filled locale-string(s)'
-                '${notes.isEmpty ? '' : '; ${notes.join('; ')}'}.${outcome.hint}'
-            : (serverSide['message'] as String?) ??
-                '${outcome.phrase}; translating them failed.',
-        <String, dynamic>{
-          'imported': keyCount,
-          ...outcome.data,
-          'translated': filled,
-          'failed_count': failedRows,
-          'identical_count': identical,
-          'server_side': true,
-        },
-      );
+      return _withLanguages(
+          _serverTranslation(
+              serverSide, outcome.phrase, outcome.hint, outcome.data, keyCount),
+          arbContent);
     }
 
     // Collect non-base locale-strings that still need translation: either empty,
@@ -1082,18 +1083,7 @@ class Operations {
     // too, not just the literally-empty ones. Restrict to the keys we imported.
     final ProjectData after = await client.getProject(projectId);
     final String? baseCode = after.baseLanguage(flavor)?.code;
-    final Set<String> importedKeys = <String>{};
-    try {
-      final Object? p = jsonDecode(arbContent);
-      if (isCatalogJson(p)) {
-        importedKeys.addAll(catalogKeys(p));
-      } else if (isNgxDoc(p)) {
-        importedKeys.addAll(flattenNgx(p! as Map<String, dynamic>).keys);
-      } else if (p is Map<String, dynamic>) {
-        importedKeys
-            .addAll(p.keys.where((final String k) => !k.startsWith('@')));
-      }
-    } catch (_) {}
+    final Set<String> importedKeys = _importedKeys(arbContent);
     final Map<String, String> baseValues = <String, String>{};
     for (final LanguageData l in after.flavor(flavor).languages) {
       if (l.code != baseCode) continue;
@@ -1366,17 +1356,305 @@ class Operations {
       'base text is still in $locales. Create a token with the Translate '
       'scope (API keys page in the dashboard), then run `fl retranslate`.';
 
+  /// The message keys of an imported file: an ARB's, a catalog's, an
+  /// ngx-translate file's flattened ones.
+  static Set<String> _importedKeys(final String content) {
+    try {
+      final Object? p = jsonDecode(content);
+      if (isCatalogJson(p)) return catalogKeys(p).toSet();
+      if (isNgxDoc(p)) {
+        return flattenNgx(p! as Map<String, dynamic>).keys.toSet();
+      }
+      if (p is Map<String, dynamic>) {
+        return p.keys.where((final String k) => !k.startsWith('@')).toSet();
+      }
+    } on Object {
+      // Not a file of keys: nothing to count.
+    }
+    return <String>{};
+  }
+
+  /// [r] with how each language of the flavor stands on the keys of
+  /// [content]: `fr 645/645, de 640/645`. A translated row is one that no
+  /// longer reads like the base, or was checked by a person.
+  Future<OpResult> _withLanguages(
+      final OpResult r, final String content) async {
+    if (!r.ok) return r;
+    final Set<String> keys = _importedKeys(content);
+    final ProjectData project;
+    try {
+      project = await client.getProject(projectId);
+    } on ManagementException {
+      return r;
+    }
+    final FlavorData f = project.flavor(flavor);
+    final String? baseCode = project.baseLanguage(flavor)?.code;
+    if (baseCode == null) return r;
+    final Map<String, String> base = <String, String>{
+      for (final LanguageData l in f.languages)
+        if (l.code == baseCode)
+          for (final TranslationEntry t in l.translations) t.key: t.value,
+    };
+    final Map<String, Map<String, int>> by = <String, Map<String, int>>{};
+    for (final LanguageData l in f.languages) {
+      if (l.code == baseCode) continue;
+      int total = 0;
+      int done = 0;
+      for (final TranslationEntry t in l.translations) {
+        if (!keys.contains(t.key)) continue;
+        total++;
+        final String source = (base[t.key] ?? '').trim();
+        if (!t.isEmpty &&
+            (t.value.trim() != source ||
+                t.isChecked ||
+                isVariantOf(l.code, baseCode) ||
+                !hasTranslatableText(source))) {
+          done++;
+        }
+      }
+      if (total > 0) {
+        by[l.code] = <String, int>{'translated': done, 'keys': total};
+      }
+    }
+    if (by.isEmpty) return r;
+    return OpResult(
+      r.ok,
+      '${r.message}\nBy language: ${<String>[
+        for (final MapEntry<String, Map<String, int>> e in by.entries)
+          e.value['translated'] == e.value['keys']
+              ? '${e.key} ${e.value['keys']}/${e.value['keys']}'
+              : '${e.key} ${e.value['translated']}/${e.value['keys']} (${e.value['keys']! - e.value['translated']!} left)',
+      ].join(', ')}.',
+      <String, dynamic>{...r.data, 'languages': by},
+    );
+  }
+
+  /// The result of an import whose rows the service translated.
+  OpResult _serverTranslation(
+      final Map<String, dynamic> serverSide,
+      final String phrase,
+      final String hint,
+      final Map<String, dynamic> data,
+      final int keyCount) {
+    final int filled = (serverSide['translated'] as int?) ?? 0;
+    final int failedRows = (serverSide['failed'] as int?) ?? 0;
+    final int identical = (serverSide['identical'] as int?) ?? 0;
+    final int realFailures = failedRows - identical;
+    final bool ok = serverSide['status'] != 'error';
+    final List<String> notes = <String>[
+      if (identical > 0)
+        '$identical came back identical to the source and were left for '
+            'review (names and loanwords read the same; lock or add them to '
+            'the glossary so they are not sent again)',
+      if (realFailures > 0) '$realFailures failed',
+    ];
+    return OpResult(
+      ok,
+      ok
+          ? '$phrase and translated $filled locale-string(s)'
+              '${notes.isEmpty ? '' : '; ${notes.join('; ')}'}.$hint'
+          : (serverSide['message'] as String?) ??
+              '$phrase; translating them failed.',
+      <String, dynamic>{
+        'imported': keyCount,
+        ...data,
+        'translated': filled,
+        'failed_count': failedRows,
+        'identical_count': identical,
+        'server_side': true,
+        if (serverSide['resumed'] == true) 'resumed': true,
+      },
+    );
+  }
+
+  /// The file that remembers the job of this import: one per project,
+  /// flavor, options and file content.
+  File? _jobFile(final String options, final String content) {
+    final Directory? dir = jobStateDir ?? _defaultJobStateDir();
+    if (dir == null) return null;
+    int hash = 0x811c9dc5;
+    for (final int b in utf8
+        .encode('${client.baseUrl}|$projectId|$flavor|$options|$content')) {
+      hash = ((hash ^ b) * 0x01000193) & 0xffffffff;
+    }
+    return File(path.join(dir.path,
+        'p$projectId-${hash.toRadixString(16).padLeft(8, '0')}.json'));
+  }
+
+  static Directory? _defaultJobStateDir() {
+    final Map<String, String> env = Platform.environment;
+    final String? base = env['XDG_CACHE_HOME'] ??
+        env['LOCALAPPDATA'] ??
+        (env['HOME'] == null ? null : path.join(env['HOME']!, '.cache'));
+    return base == null
+        ? null
+        : Directory(path.join(base, 'flutterlocalisation', 'jobs'));
+  }
+
+  void _saveJob(
+      final File file, final Map<String, dynamic> queued, final String phrase) {
+    try {
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode(<String, dynamic>{
+        'status_url': queued['status_url'],
+        'pending': queued['pending'],
+        'phrase': phrase,
+        'started': DateTime.now().toUtc().toIso8601String(),
+      }));
+    } on FileSystemException {
+      // Only resuming is lost.
+    }
+  }
+
+  /// [file] now remembers the job at [statusUrl], which took over.
+  static void _moveJob(final File file, final String statusUrl) {
+    try {
+      final Map<String, dynamic> doc =
+          jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      doc['status_url'] = statusUrl;
+      file.writeAsStringSync(jsonEncode(doc));
+    } on Object {
+      // Only resuming is lost.
+    }
+  }
+
+  static void _forgetJob(final File? file) {
+    try {
+      if (file != null && file.existsSync()) file.deleteSync();
+    } on FileSystemException {
+      // A stale file is asked about once and dropped.
+    }
+  }
+
+  /// The job an earlier run of this same import queued, followed to its end
+  /// when the service is still on it or has finished it. Null when there is
+  /// none to follow, and the import runs as usual: the service only queues
+  /// the rows still waiting.
+  Future<Map<String, dynamic>?> _resumeJob(final File file) async {
+    if (!file.existsSync()) return null;
+    final Map<String, dynamic> saved;
+    try {
+      saved = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    } on Object {
+      _forgetJob(file);
+      return null;
+    }
+    final DateTime? started = DateTime.tryParse('${saved['started']}');
+    if (saved['status_url'] is! String ||
+        started == null ||
+        DateTime.now().toUtc().difference(started) > const Duration(days: 6)) {
+      _forgetJob(file);
+      return null;
+    }
+    final Map<String, dynamic> job;
+    try {
+      job = await client.translationJob(saved['status_url'] as String);
+    } on ApiException catch (e) {
+      if (!e.isNotFound) rethrow;
+      _forgetJob(file);
+      return null;
+    }
+    final String state = '${job['state']}';
+    final Duration ago = DateTime.now().toUtc().difference(started);
+    // The service cannot tell a job still queued from one it has forgotten.
+    final bool forgotten = state == 'queued' && ago > jobStallTimeout;
+    final bool followable =
+        const <String>{'running', 'done', 'queued'}.contains(state) ||
+            job['resumable'] == true ||
+            job['resumed_by'] is Map;
+    if (forgotten || !followable) {
+      _forgetJob(file);
+      return null;
+    }
+    onProgress?.call('Following the translation job an earlier run of this '
+        'import started ${describeDuration(ago)} ago, instead of importing '
+        'again.');
+    final Map<String, dynamic> result = await _awaitTranslationJob(
+        <String, dynamic>{...saved, 'job': job},
+        saved: file);
+    return <String, dynamic>{
+      ...result,
+      'phrase': saved['phrase'] ?? 'Imported the keys earlier',
+      'resumed': true,
+    };
+  }
+
   /// Poll a translation the import queued until it ends, reporting progress,
-  /// and answer in the shape of the synchronous `translation` block.
+  /// and answer in the shape of the synchronous `translation` block. [saved]
+  /// is the file remembering the job, dropped once it ends.
   Future<Map<String, dynamic>> _awaitTranslationJob(
-      final Map<String, dynamic> queued) async {
-    final String url = queued['status_url'] as String;
+      final Map<String, dynamic> queued,
+      {final File? saved}) async {
+    String url = queued['status_url'] as String;
     final int pending = (queued['pending'] as num?)?.toInt() ?? 0;
-    onProgress?.call('Translating $pending locale-string(s) on the server...');
+    onProgress?.call('Translating $pending locale-string(s) on the server...'
+        '${saved != null && queued['job'] == null ? ' Stopping this command leaves the job running; the same command again picks it up.' : ''}');
+    final JobProgress shown = jobProgress ??
+        JobProgress(tty: false, write: (final String l) => onProgress?.call(l));
     String last = '';
+    DateTime movedAt = DateTime.now();
+    Map<String, dynamic>? first = queued['job'] as Map<String, dynamic>?;
+    // Rows done by jobs this one took over from.
+    int carried = 0;
+    int resumes = 0;
+    void follow(final String next) {
+      url = next;
+      last = '';
+      movedAt = DateTime.now();
+      if (saved != null) _moveJob(saved, next);
+    }
+
     while (true) {
-      final Map<String, dynamic> job = await client.translationJob(url);
+      final Map<String, dynamic> job =
+          first ?? await client.translationJob(url);
+      first = null;
       final String state = '${job['state']}';
+      final Object? progress = job['progress'];
+      final int doneHere = progress is Map && progress['done'] is num
+          ? (progress['done'] as num).toInt()
+          : 0;
+
+      final Object? movedTo = job['resumed_by'];
+      if (movedTo is Map && movedTo['status_url'] is String) {
+        carried += doneHere;
+        follow(movedTo['status_url'] as String);
+        continue;
+      }
+      if (job['resumable'] == true &&
+          job['resume_url'] is String &&
+          resumes < 3) {
+        resumes++;
+        final Map<String, dynamic> again =
+            await client.resumeTranslationJob(job['resume_url'] as String);
+        if (again['status_url'] is String) {
+          shown.finish();
+          onProgress?.call('The job $state at $doneHere/'
+              '${progress is Map ? progress['total'] : '?'}; resumed with the '
+              '${again['pending'] ?? 'remaining'} row(s) it left.');
+          carried += doneHere;
+          follow(again['status_url'] as String);
+          continue;
+        }
+        if (again['status'] == 'done') {
+          shown.finish();
+          _forgetJob(saved);
+          return <String, dynamic>{
+            'status': 'success',
+            'translated': carried + doneHere,
+            'failed': 0,
+            'identical': 0,
+            'pending': pending,
+          };
+        }
+      }
+
+      if (state == 'done' ||
+          state == 'failed' ||
+          state == 'cancelled' ||
+          state == 'stalled') {
+        shown.finish();
+        _forgetJob(saved);
+      }
       if (state == 'done') {
         final Map<String, dynamic> r =
             (job['results'] as Map<String, dynamic>?) ??
@@ -1384,13 +1662,13 @@ class Operations {
         final int failed = (r['failed_count'] as num?)?.toInt() ?? 0;
         return <String, dynamic>{
           'status': failed == 0 ? 'success' : 'partial',
-          'translated': (r['success_count'] as num?)?.toInt() ?? 0,
+          'translated': carried + ((r['success_count'] as num?)?.toInt() ?? 0),
           'failed': failed,
           'identical': (r['identical_count'] as num?)?.toInt() ?? 0,
           'pending': pending,
         };
       }
-      if (state == 'failed' || state == 'cancelled') {
+      if (state == 'failed' || state == 'cancelled' || state == 'stalled') {
         return <String, dynamic>{
           'status': 'error',
           'pending': pending,
@@ -1399,12 +1677,39 @@ class Operations {
               'created; run the import again with --translate to fill them.',
         };
       }
-      final Object? progress = job['progress'];
-      final String line = progress is Map<String, dynamic>
-          ? 'Translating: ${progress['done']}/${progress['total']}'
-          : 'Translation job $state...';
-      if (line != last) onProgress?.call(line);
-      last = line;
+      final String seen = progress is Map
+          ? '$state ${progress['done']}/${progress['total']}'
+          : state;
+      // A service that tracks the job itself says when it stalls.
+      final bool tracked =
+          progress is Map && progress.containsKey('updated_at');
+      if (seen != last) {
+        movedAt = DateTime.now();
+        if (progress is Map<String, dynamic> &&
+            progress['done'] is num &&
+            progress['total'] is num) {
+          final Object? eta = progress['eta_seconds'];
+          shown.update((progress['done'] as num).toInt(),
+              (progress['total'] as num).toInt(),
+              locales: parseLocaleProgress(progress['locales']),
+              left: eta is num ? Duration(seconds: eta.toInt()) : null);
+        } else {
+          onProgress?.call('Translation job $state...');
+        }
+      } else if (!tracked &&
+          DateTime.now().difference(movedAt) >= jobStallTimeout) {
+        shown.finish();
+        _forgetJob(saved);
+        return <String, dynamic>{
+          'status': 'error',
+          'pending': pending,
+          'message': 'The translation job has not moved in '
+              '${describeDuration(jobStallTimeout)} ($seen), so it was left. '
+              'What it translated is kept: run the import again with '
+              '--translate to queue the rest.',
+        };
+      }
+      last = seen;
       await Future<void>.delayed(jobPollInterval);
     }
   }
@@ -1525,6 +1830,47 @@ class Operations {
     final String text = value.replaceAll('%%', '');
     return text.contains(spec) ||
         text.contains('%${arg.group(1)}\$${spec.substring(1)}');
+  }
+
+  static bool _isIcu(final String text) {
+    try {
+      parseIcu(text);
+      return true;
+    } on IcuSyntaxError {
+      return false;
+    }
+  }
+
+  /// Why [value] cannot stand for [base]'s text, read as ICU messages: null
+  /// when it can, or when the base text is not ICU. A [translation] must not
+  /// bring arguments of its own; a new base text may.
+  static String? _icuMismatch(final TranslationEntry base, final String value,
+      final String full, final String code,
+      {required final bool translation}) {
+    final List<String>? problems;
+    try {
+      problems = icuProblems(
+        base.value,
+        value,
+        known: base.placeholders.keys.toSet(),
+        kept: (final String name) =>
+            _keepsSpec(value, name, base.placeholders[name]),
+        label: (final String name) {
+          final Object? meta = base.placeholders[name];
+          return meta is Map && meta['spec'] is String
+              ? '{$name} (${meta['spec']} in Xcode)'
+              : '{$name}';
+        },
+        checkAdded: translation,
+      );
+    } on IcuSyntaxError catch (e) {
+      return 'Value for "$full" [$code] is not a valid ICU message: $e. '
+          'An apostrophe right before a brace quotes it: write \'\' for an '
+          'apostrophe there.';
+    }
+    if (problems == null || problems.isEmpty) return null;
+    return 'Value for "$full" [$code] ${problems.join('; ')} '
+        '(base: "${base.value}").';
   }
 
   /// Edit one locale's value (or plural/placeholder fields) of an existing key.
@@ -1653,6 +1999,14 @@ class Operations {
                 t.value != base.value)
             .length;
     if (value != null && base != null && !base.isPluralEnabled) {
+      final String? broken =
+          _icuMismatch(base, value, full, code, translation: base.id != id);
+      if (broken != null) return OpResult(false, broken);
+    }
+    if (value != null &&
+        base != null &&
+        !base.isPluralEnabled &&
+        !_isIcu(base.value)) {
       // A String Catalog key's arguments are `{argN}` on the service and `%@`
       // in Xcode. Either form keeps the argument; the service converts the
       // Xcode one, so it is sent as typed.
@@ -2409,6 +2763,7 @@ class Operations {
       'Languages on "${project.name}" / flavor "${f.name}".',
       <String, dynamic>{
         'flavor': f.name,
+        'warnings': f.languageWarnings,
         'locales': <Map<String, dynamic>>[
           for (final LanguageData l in f.languages)
             <String, dynamic>{
@@ -2451,6 +2806,12 @@ class Operations {
     if (rawLanguageCodes.isEmpty) {
       return OpResult(false, 'No locale codes given.');
     }
+    for (final String raw in rawLanguageCodes) {
+      final String? note = aliasNote(raw);
+      if (note != null) onProgress?.call(note);
+    }
+    final List<String> codes =
+        rawLanguageCodes.map(languageToAdd).toSet().toList();
     budget.guard(
       command: 'languages add',
       narrow: rawLanguageCodes.length == 1,
@@ -2461,7 +2822,7 @@ class Operations {
 
     // Base languages first: a script/region variant cannot be filled before the
     // language it varies exists.
-    final List<String> ordered = <String>[...rawLanguageCodes]..sort(
+    final List<String> ordered = <String>[...codes]..sort(
         (final String a, final String b) {
           final bool aBase = !canonicalizeOrKeep(a).contains('-');
           final bool bBase = !canonicalizeOrKeep(b).contains('-');
@@ -2541,16 +2902,45 @@ class Operations {
       final List<String> ordered, final bool autoTranslate) async {
     final ProjectData project = await client.getProject(projectId);
     final FlavorData f = project.flavor(flavor);
+    final List<Map<String, dynamic>> held = <Map<String, dynamic>>[];
+    final List<String> send = <String>[];
+    for (final String code in ordered) {
+      final String? there =
+          projectSpelling(code, f.languages.map((final l) => l.code));
+      if (there != null && there != code) {
+        held.add(<String, dynamic>{
+          'locale': code,
+          'ok': false,
+          'message': _heldAs(code, there, f.name),
+        });
+      } else {
+        send.add(code);
+      }
+    }
+    if (held.isNotEmpty) {
+      for (final Map<String, dynamic> r in held) {
+        onProgress?.call('  ✗ ${r['message']}');
+      }
+      if (send.isEmpty) {
+        return OpResult(
+            false, 'Added 0/${ordered.length} locale(s).', <String, dynamic>{
+          'results': held,
+          'failures': <String>[
+            for (final r in held) '${r['locale']}: ${r['message']}',
+          ],
+        });
+      }
+    }
     final Map<String, dynamic> response;
     try {
-      response = await client.addLanguages(
-          projectId, f.id, ordered.map(canonicalizeOrKeep).toList(),
+      response = await client.addLanguages(projectId, f.id, send,
           autoTranslate: autoTranslate);
     } on ApiException catch (e) {
       if (e.statusCode == 404 || e.statusCode == 405) return null;
       rethrow;
     }
     final List<Map<String, dynamic>> results = <Map<String, dynamic>>[
+      ...held,
       for (final Object? r
           in (response['results'] as List?) ?? const <Object?>[])
         if (r is Map<String, dynamic>)
@@ -2558,14 +2948,16 @@ class Operations {
             'locale': r['code'],
             'ok': r['status'] != 'error',
             'message': switch (r['status']) {
-              'added' => 'Added "${r['code']}" to "${f.name}".',
-              'exists' =>
-                'Locale "${r['code']}" is already on flavor "${f.name}".',
+              'added' => 'Added "${r['code']}" to "${f.name}"'
+                  '${r['requested'] is String ? ' (asked as "${r['requested']}")' : ''}.',
+              'exists' => r['message'] is String
+                  ? '"${r['code']}": ${r['message']}'
+                  : 'Locale "${r['code']}" is already on flavor "${f.name}".',
               _ => '${r['message'] ?? 'refused'}',
             },
           },
     ];
-    for (final Map<String, dynamic> r in results) {
+    for (final Map<String, dynamic> r in results.skip(held.length)) {
       onProgress?.call('  ${r['ok'] == true ? '✓' : '✗'} ${r['message']}');
     }
     final List<String> failures = <String>[
@@ -2593,6 +2985,12 @@ class Operations {
     return OpResult(failures.isEmpty,
         'Added $added/${ordered.length} locale(s).$tail', data);
   }
+
+  static String _heldAs(
+          final String code, final String there, final String flavorName) =>
+      '"$code" is already on flavor "$flavorName" as "$there", the same '
+      'language under another code. Its files keep the name "$there"; '
+      '`fl languages` says how to move to "$code".';
 
   /// Backwards-compatible single-locale form. Prefer [addLanguages].
   Future<OpResult> addLanguage(
@@ -2631,13 +3029,14 @@ class Operations {
     final ProjectData project = await client.getProject(projectId);
     final FlavorData f = project.flavor(flavor);
 
-    final LanguageData? existing = f.languages
-        .where((final LanguageData l) => l.code == languageCode)
-        .firstOrNull;
+    final String? existing = projectSpelling(
+        languageCode, f.languages.map((final LanguageData l) => l.code));
     if (existing != null) {
       return OpResult(
         false,
-        'Locale "$languageCode" is already on flavor "${f.name}".',
+        existing == languageCode
+            ? 'Locale "$languageCode" is already on flavor "${f.name}".'
+            : _heldAs(languageCode, existing, f.name),
         <String, dynamic>{'locale': languageCode},
       );
     }
@@ -2835,6 +3234,7 @@ class Operations {
       '${narrowed ? '; this repository: ${platformLabels(project.localPlatforms, separator: ', ')}' : ''}).',
       <String, dynamic>{
         'flavor': f.name,
+        'warnings': f.languageWarnings,
         'platforms': platformWires(project.platforms),
         if (narrowed) 'repo_platforms': platformWires(project.localPlatforms),
         'locales': rows,
@@ -3001,7 +3401,8 @@ extension ArbExport on Operations {
       // hyphenated BCP-47 tag inside `app_en_US.arb` is not a cosmetic
       // difference — it stops the app compiling. This matches what the
       // backend's own ARB writer emits.
-      final String tag = lang.code.replaceAll('-', '_');
+      final String tag = fileTagFor(
+          lang.code, (final String t) => File('$dir/app_$t.arb').existsSync());
       final Map<String, dynamic> body = <String, dynamic>{};
       for (final TranslationEntry t in lang.translations) {
         if (!exported(t)) continue;

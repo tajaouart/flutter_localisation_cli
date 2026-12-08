@@ -629,6 +629,17 @@ void _languageTests() {
       expect(r.message, contains('Imported as "pt-BR" (from the file name).'));
     });
 
+    test('an old code in the file name finds the language the flavor has',
+        () async {
+      final ({ManagementClient client, List<String> imports}) t =
+          _germanProject(others: <String>['en', 'nb']);
+      final OpResult r = await _ops(t.client).importArb(
+          jsonEncode(<String, dynamic>{'k': 'v'}),
+          fileName: 'app_no.arb');
+      expect(r.ok, isTrue, reason: r.message);
+      expect(t.imports, <String>['nb']);
+    });
+
     test('the base language, or no hint at all, imports as before', () async {
       final ({ManagementClient client, List<String> imports}) t =
           _germanProject();

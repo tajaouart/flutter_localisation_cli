@@ -298,14 +298,60 @@ class ProjectConfig {
   }
 }
 
+const String kDashboardUrl = 'https://app.flutterlocalisation.com';
+
+/// Where API tokens are created and revoked.
+const String kApiKeysUrl = '$kDashboardUrl/api-keys';
+
+/// Where a token was found.
+enum TokenOrigin { flag, env, tokenFile, credentialsFile, prompt }
+
 /// Credential store for the `flk_live_…` token.
 class Credentials {
-  Credentials(this.token, {this.source = 'the --token flag'});
+  Credentials(this.token,
+      {this.source = 'the --token flag', this.origin = TokenOrigin.flag});
 
   final String token;
 
   /// Where the token came from, for the message when the API rejects it.
   final String source;
+
+  final TokenOrigin origin;
+
+  /// The first 12 characters, as the API keys page lists the token.
+  String get masked =>
+      '${token.length > 12 ? token.substring(0, 12) : token.substring(0, token.length ~/ 2)}…';
+
+  /// What to say when the service refuses this token with [reason]: which
+  /// token it was and how to replace it where it came from.
+  String refusedMessage(final String reason) {
+    final String why = reason.trim().isEmpty ? 'refused' : reason.trim();
+    final String create = 'Create a token at $kApiKeysUrl';
+    return switch (origin) {
+      TokenOrigin.credentialsFile =>
+        'The API token saved by `fl login` in $source ($masked) was refused: '
+            '$why\n$create, then either:\n'
+            '  fl login --token flk_live_...   replaces the one in that file\n'
+            '  "token_file": "<file>" in $kProjectConfigName   a file holding '
+            'this repository\'s own token\n'
+            '  export $kTokenEnvVar=flk_live_...   for one shell or a CI job',
+      TokenOrigin.env =>
+        'The API token in \$$kTokenEnvVar ($masked) was refused: $why\n'
+            '\$$kTokenEnvVar comes before "token_file" and `fl login`. '
+            '$create and set \$$kTokenEnvVar to it, or unset '
+            '\$$kTokenEnvVar to use those.',
+      TokenOrigin.tokenFile =>
+        'The API token in $source ($masked), named by "token_file" in '
+            '$kProjectConfigName, was refused: $why\n$create and write it '
+            'into $source, or remove "token_file" to use \$$kTokenEnvVar or '
+            'the token `fl login` saved.',
+      TokenOrigin.flag =>
+        'The API token passed with --token ($masked) was refused: $why\n'
+            '$create and pass it instead.',
+      TokenOrigin.prompt => 'The pasted API token ($masked) was refused: '
+          '$why\n$create and paste that one.',
+    };
+  }
 
   /// Resolve a token from explicit arg → env var → credentials file.
   ///
@@ -323,7 +369,8 @@ class Credentials {
     final Map<String, String> environment = env ?? Platform.environment;
     final String? fromEnv = environment[kTokenEnvVar];
     if (fromEnv != null && fromEnv.isNotEmpty) {
-      return Credentials(fromEnv, source: '\$$kTokenEnvVar');
+      return Credentials(fromEnv,
+          source: '\$$kTokenEnvVar', origin: TokenOrigin.env);
     }
 
     if (tokenFile != null && tokenFile.isNotEmpty) {
@@ -340,7 +387,7 @@ class Credentials {
             '${f.existsSync() ? 'is empty' : 'does not exist'}. Put the '
             'project\'s flk_live_ token in it, or remove "token_file".');
       }
-      return Credentials(token, source: path);
+      return Credentials(token, source: path, origin: TokenOrigin.tokenFile);
     }
 
     final File file = credentialsFile ?? _credentialsFile();
@@ -356,7 +403,8 @@ class Credentials {
             baseUrl != null ? byHost[baseUrl] as String? : null;
         final String? token = scoped ?? data['token'] as String?;
         if (token != null && token.isNotEmpty) {
-          return Credentials(token, source: file.path);
+          return Credentials(token,
+              source: file.path, origin: TokenOrigin.credentialsFile);
         }
       } catch (_) {
         // fall through to the error below
@@ -364,8 +412,9 @@ class Credentials {
     }
 
     throw AuthConfigException(
-      'No API token found. Run `fl login --token flk_live_...`, set '
-      '\$$kTokenEnvVar, or pass --token.',
+      'No API token found. Create one at $kApiKeysUrl, then run '
+      '`fl login --token flk_live_...`, set \$$kTokenEnvVar, or name a file '
+      'holding it as "token_file" in $kProjectConfigName.',
     );
   }
 

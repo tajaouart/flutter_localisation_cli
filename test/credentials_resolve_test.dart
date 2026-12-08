@@ -82,6 +82,57 @@ void main() {
     });
   });
 
+  group('a token the service refuses', () {
+    const String token = 'flk_live_AbCdEfGhSecretPart1234567890';
+
+    void namesTheFix(final String message) {
+      expect(message, contains('flk_live_AbC…'));
+      expect(message, isNot(contains('SecretPart')));
+      expect(message, contains('API token is revoked or expired.'));
+      expect(message, contains('https://app.flutterlocalisation.com/api-keys'));
+    }
+
+    test('in credentials.json names the file and the ways to replace it', () {
+      final File creds = writeCreds(<String, dynamic>{'token': token});
+      final String m = Credentials.resolve(
+        credentialsFile: creds,
+        env: <String, String>{},
+      ).refusedMessage('API token is revoked or expired.');
+      namesTheFix(m);
+      expect(m, contains(creds.path));
+      expect(m, contains('fl login --token'));
+      expect(m, contains('"token_file"'));
+      expect(m, contains('FL_API_TOKEN'));
+    });
+
+    test('in FL_API_TOKEN says so', () {
+      final String m = Credentials.resolve(
+        env: <String, String>{'FL_API_TOKEN': token},
+      ).refusedMessage('API token is revoked or expired.');
+      namesTheFix(m);
+      expect(m, contains('\$FL_API_TOKEN'));
+      expect(m, contains('unset'));
+    });
+
+    test('in a token_file names the file and the config entry', () {
+      File('${tmp.path}/studio_token').writeAsStringSync('$token\n');
+      final String m = Credentials.resolve(
+        tokenFile: '${tmp.path}/studio_token',
+        env: <String, String>{},
+      ).refusedMessage('API token is revoked or expired.');
+      namesTheFix(m);
+      expect(m, contains('${tmp.path}/studio_token'));
+      expect(m, contains('"token_file"'));
+    });
+
+    test('from --token says so', () {
+      final String m = Credentials.resolve(explicit: token)
+          .refusedMessage('API token is revoked or expired.');
+      namesTheFix(m);
+      expect(m, contains('--token'));
+    });
+  });
+
   test('explicit token wins over everything', () {
     expect(Credentials.resolve(explicit: 'flk_explicit').token, 'flk_explicit');
   });

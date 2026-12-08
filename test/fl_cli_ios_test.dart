@@ -172,7 +172,7 @@ void main() {
       backend.url
     ]);
     expect(bad.code, 1);
-    expect(bad.err, contains('rejected the token'));
+    expect(bad.err, contains('was refused'));
     expect(bad.err, contains('--no-verify'));
     expect(creds.existsSync(), isFalse);
 
@@ -212,8 +212,10 @@ void main() {
       },
     );
     expect(r.exitCode, 1);
-    expect(r.stderr as String,
-        contains(r'The token from $FL_API_TOKEN was rejected'));
+    expect(
+        r.stderr as String,
+        contains(
+            r'The API token in $FL_API_TOKEN (flk_live_sta…) was refused'));
     expect(r.stderr as String, contains('fl login'));
   });
 

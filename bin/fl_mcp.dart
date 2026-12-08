@@ -123,6 +123,9 @@ Future<void> main(final List<String> args) async {
   }
 }
 
+/// The token in use, named with where it came from when it is refused.
+Credentials? _credentials;
+
 void _bootstrap() {
   final Map<String, String> env = Platform.environment;
   ProjectConfig? cfg;
@@ -143,12 +146,10 @@ void _bootstrap() {
     // `fl login`). Previously fl_mcp only read $FL_API_TOKEN, forcing users to
     // duplicate the token into their MCP config even after `fl login`.
     final String? tokenFile = cfg?.tokenFile;
-    token = Credentials.resolve(baseUrl: baseUrl, tokenFile: tokenFile).token;
-  } on AuthConfigException {
-    stderr.writeln(
-      'fl_mcp: no API token found. Set \$FL_API_TOKEN or run '
-      '`fl login --token flk_live_...`.',
-    );
+    _credentials = Credentials.resolve(baseUrl: baseUrl, tokenFile: tokenFile);
+    token = _credentials!.token;
+  } on AuthConfigException catch (e) {
+    stderr.writeln('fl_mcp: ${e.message}');
     exit(64);
   }
   _client = ManagementClient(
@@ -1632,9 +1633,15 @@ Future<void> _callTool(
     if (target.flavor != null) out['flavor'] = target.flavor;
     _toolResult(id, out, isError: !r.ok);
   } on ManagementException catch (e) {
+    final Credentials? creds = _credentials;
     _toolResult(
       id,
-      <String, dynamic>{'ok': false, 'error': e.message},
+      <String, dynamic>{
+        'ok': false,
+        'error': e is ApiException && e.isAuth && creds != null
+            ? creds.refusedMessage(e.message)
+            : e.message,
+      },
       isError: true,
     );
   }

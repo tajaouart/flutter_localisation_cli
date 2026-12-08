@@ -1,5 +1,48 @@
 # Changelog
 
+## [1.28.0] - 2026-12-08
+### Added
+- **`fl projects create <name>`** makes a project from the terminal:
+  `fl projects create "My app" --platform flutter --languages en,fr,nb`
+  (`--base-language` when the base is not the first language). It prints the new id, and run
+  inside an app whose `flutterlocalisation.json` names no project yet it writes the id there
+  (`--write-config` to point a config at it anyway, `--no-write-config` to leave it alone).
+  The token needs the projects:create scope, switched on per key on the API keys page; a
+  service from before that says to create the project in the dashboard instead.
+- **`fl import --translate` shows how far it is.** done/total, the time left and, when the
+  service reports them, each language: one line written over at a terminal, a line every
+  15 seconds and whenever a language finishes in a CI log. At the end it says how each
+  language stands on the imported keys (`fr 645/645, de 640/645 (5 left)`).
+- **An interrupted `fl import --translate` picks up where it was.** The service keeps
+  translating when the command is stopped; the same command again follows that job instead
+  of importing the file again and queueing the same rows a second time. A job the service
+  calls stalled (a worker restart) is resumed with the rows it had not done, and one that
+  stops moving is left with what it translated kept.
+### Changed
+- **One language, one code.** A new language typed with an old code is added under the one
+  Flutter, iOS and Android read: `no` as `nb`, `iw` as `he`, `in` as `id`, `tl` as `fil`,
+  `ji` as `yi`, and `zh-TW`, `zh-HK` as `zh-Hant`, `zh-CN` as `zh-Hans`. A language the
+  project already holds under the other code is not added again, `--locale nb` finds a
+  project's `no`, and `app_no.arb` imports into it. `fl status` and `fl languages` warn when
+  a project holds one language under two codes or an old code, and say which to keep.
+  Nothing is renamed: a project's `no` stays `no`, and an app that ships `app_no.arb` keeps
+  that file when the service holds the language as `nb`.
+### Fixed
+- **`fl edit --value` takes ICU plurals and selects.** A translation of
+  `{days, plural, =1{... {period, select, week{week} ...}} other{...}}` was refused with
+  "must keep {period}", since the check looked for the text `{period}`. The value is now
+  parsed as an ICU message (arguments, nested plural, select and selectordinal, `#`, text
+  quoted with apostrophes) and compared with the base text's arguments and structure: an
+  argument dropped or added, a select turned into a plain argument, a select case the base
+  does not have, a plural without `other` and unbalanced braces are refused with what is
+  wrong and where. A plural's cases are the target language's own.
+- **A refused token says which one.** A revoked or expired token printed "Invalid API
+  token." with a general hint. The error now names where the token came from
+  (`credentials.json` from `fl login`, `$FL_API_TOKEN`, the `token_file` of
+  `flutterlocalisation.json`, `--token`) with its first characters as the API keys page
+  lists them, where to create a new one, and how to replace it there; `fl_mcp` says the same
+  in the tool result.
+
 ## [1.27.4] - 2026-11-29
 ### Added
 - **A project several apps share: a key another platform already has.** `fl diff` says which

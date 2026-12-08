@@ -190,19 +190,45 @@ class LanguageData {
 }
 
 class FlavorData {
-  FlavorData({required this.id, required this.name, required this.languages});
+  FlavorData(
+      {required this.id,
+      required this.name,
+      required this.languages,
+      this.serverLanguageWarnings});
 
   final int id;
   final String name;
   final List<LanguageData> languages;
 
-  factory FlavorData.fromJson(final Map<String, dynamic> j) => FlavorData(
-        id: (j['id'] ?? 0) as int,
-        name: (j['name'] ?? '') as String,
-        languages: ((j['languages'] ?? const <dynamic>[]) as List)
-            .map((final e) => LanguageData.fromJson(e as Map<String, dynamic>))
-            .toList(),
-      );
+  /// What the service says about the flavor's language codes (one language
+  /// under two codes, an old code); null from a service that predates it.
+  final List<String>? serverLanguageWarnings;
+
+  /// The service's warnings about the language codes, else the same rules
+  /// applied here.
+  List<String> get languageWarnings =>
+      serverLanguageWarnings ??
+      aliasWarnings(languages.map((final LanguageData l) => l.code));
+
+  factory FlavorData.fromJson(final Map<String, dynamic> j) {
+    final Object? warnings = j['language_warnings'];
+    return FlavorData(
+      id: (j['id'] ?? 0) as int,
+      name: (j['name'] ?? '') as String,
+      languages: ((j['languages'] ?? const <dynamic>[]) as List)
+          .map((final e) => LanguageData.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      serverLanguageWarnings: warnings is List
+          ? <String>[
+              for (final Object? w in warnings)
+                if (w is Map && w['message'] is String)
+                  w['message'] as String
+                else if (w is String)
+                  w,
+            ]
+          : null,
+    );
+  }
 }
 
 /// The git repo the backend pushes generated ARBs to, as configured in the
@@ -449,8 +475,10 @@ class ProjectData {
       {final String? flavorName}) {
     final FlavorData f = flavor(flavorName);
     final String full = canonicalKey(key, flavorName: flavorName);
+    final String? held = projectSpelling(
+        locale, f.languages.map((final LanguageData l) => l.code));
     final LanguageData lang = f.languages.firstWhere(
-      (final LanguageData l) => l.code == locale,
+      (final LanguageData l) => l.code == held,
       orElse: () => throw ResolveException(
         'Locale "$locale" not found in flavor "${f.name}".',
       ),
@@ -741,6 +769,27 @@ class ManagementClient {
         )
         .toList();
   }
+
+  /// Create a project with [baseLanguage], [languages] and its Default
+  /// flavor: `{project_id, flavor_id, platforms, languages}`. A token creates
+  /// it in its own workspace and needs the projects:create scope. A service
+  /// that answers without `languages` did not add them.
+  Future<Map<String, dynamic>> createProject(
+    final String name, {
+    required final String baseLanguage,
+    required final List<AppPlatform> platforms,
+    final List<String> languages = const <String>[],
+  }) async =>
+      // Not retried: a retry after an answer lost on the way makes a second
+      // project.
+      _json(await _send('POST', '/api/projects/create/',
+          retry: false,
+          body: <String, dynamic>{
+            'name': name,
+            'base_language': baseLanguage,
+            'platforms': platformWires(platforms),
+            if (languages.isNotEmpty) 'languages': languages,
+          }));
 
   /// One command reads the project several times (resolve, diff, import),
   /// and on a large project each read is tens of kilobytes. With this on, a
@@ -1139,6 +1188,15 @@ class ManagementClient {
   Future<Map<String, dynamic>> translationJob(final String statusUrl) async =>
       _json(await _send('GET', statusUrl));
 
+  /// Queue what a stopped job left as a new job: `{status: queued, job_id,
+  /// status_url, pending}` (202), `{status: done, pending: 0}` when nothing
+  /// is left, or, 409, the job that already took it over (`job_id`,
+  /// `status_url`) or a job still running (neither).
+  Future<Map<String, dynamic>> resumeTranslationJob(
+          final String resumeUrl) async =>
+      _json(await _send('POST', resumeUrl,
+          retry: false, acceptStatuses: const <int>{200, 202, 409}));
+
   // ------------------------------------------------------------------------- //
   // Glossary, language styles, never-translate keys
   // ------------------------------------------------------------------------- //
@@ -1253,6 +1311,7 @@ class ManagementClient {
     final String path, {
     final Object? body,
     final Set<int> acceptStatuses = const <int>{200, 201, 204},
+    final bool retry = true,
   }) async {
     final Uri uri = _uri(path);
     final String? encoded = body == null ? null : jsonEncode(body);
@@ -1269,7 +1328,7 @@ class ManagementClient {
       } on ManagementException {
         rethrow;
       } catch (e) {
-        if (attempt <= maxRetries) {
+        if (retry && attempt <= maxRetries) {
           await _backoff(attempt);
           continue;
         }
@@ -1279,7 +1338,8 @@ class ManagementClient {
       if (acceptStatuses.contains(res.statusCode)) return res;
 
       // Retry transient failures.
-      if ((res.statusCode == 429 || res.statusCode >= 500) &&
+      if (retry &&
+          (res.statusCode == 429 || res.statusCode >= 500) &&
           attempt <= maxRetries) {
         await _backoff(attempt, retryAfter: res.headers['retry-after']);
         continue;
