@@ -78,11 +78,23 @@ class TranslationEntry {
     this.platforms = const <String>[],
     this.maxLength = const <String, int>{},
     this.knowsPlatformText = false,
+    this.needsReview = false,
+    this.reviewReason = '',
   });
 
   final int id;
   final String key;
   final String value;
+
+  /// The service left this value for a person to look at, an outdated one
+  /// included; [reviewReason] says why when the translator did.
+  final bool needsReview;
+  final String reviewReason;
+
+  /// Left for review for a reason of its own, not only because the base
+  /// text changed since.
+  bool get flaggedForReview =>
+      needsReview && (reviewReason.isNotEmpty || !isOutdated);
   final bool isChecked;
   final bool isPluralEnabled;
   final bool isAiTranslated;
@@ -160,6 +172,8 @@ class TranslationEntry {
             if (m.value is int) m.key: m.value as int,
         },
         knowsPlatformText: j.containsKey('overrides'),
+        needsReview: (j['needs_review'] ?? false) as bool,
+        reviewReason: (j['review_reason'] ?? '') as String,
       );
 }
 

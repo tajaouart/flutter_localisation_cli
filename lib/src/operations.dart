@@ -563,17 +563,19 @@ class Operations {
         <String, dynamic>{'key': key, 'translated': 0, 'added': true},
       );
     }
-    return OpResult(
-      result.failed.isEmpty,
-      'Added "$key" and translated ${result.translated}/${targets.length} locales'
-      '${_outcomeSuffix(result)}.',
-      <String, dynamic>{
-        'key': key,
-        'translated': result.translated,
-        'failed': _failedJson(result.failed),
-        'unchanged': _unchangedJson(result.unchanged),
-      },
-    );
+    return _withReview(
+        OpResult(
+          result.failed.isEmpty,
+          'Added "$key" and translated ${result.translated}/${targets.length} locales'
+          '${_outcomeSuffix(result)}.',
+          <String, dynamic>{
+            'key': key,
+            'translated': result.translated,
+            'failed': _failedJson(result.failed),
+            'unchanged': _unchangedJson(result.unchanged),
+          },
+        ),
+        keys: <String>{project.canonicalKey(key, flavorName: flavor)});
   }
 
   /// The sentence refusing [platforms] the project does not ship, or null.
@@ -1010,10 +1012,12 @@ class Operations {
     final Map<String, dynamic>? resumed =
         jobFile == null ? null : await _resumeJob(jobFile);
     if (resumed != null) {
-      return _withLanguages(
-          _serverTranslation(resumed, '${resumed['phrase']}', '',
-              <String, dynamic>{}, keyCount),
-          arbContent);
+      return _withReview(
+          await _withLanguages(
+              _serverTranslation(resumed, '${resumed['phrase']}', '',
+                  <String, dynamic>{}, keyCount),
+              arbContent),
+          keys: _importedKeys(arbContent));
     }
     final Map<String, dynamic> importResponse = await client.importArb(
         projectId, fl.id, lang, arbContent,
@@ -1070,10 +1074,12 @@ class Operations {
     }
     if (serverSide is Map<String, dynamic> &&
         serverSide['status'] != 'too_large') {
-      return _withLanguages(
-          _serverTranslation(
-              serverSide, outcome.phrase, outcome.hint, outcome.data, keyCount),
-          arbContent);
+      return _withReview(
+          await _withLanguages(
+              _serverTranslation(serverSide, outcome.phrase, outcome.hint,
+                  outcome.data, keyCount),
+              arbContent),
+          keys: _importedKeys(arbContent));
     }
 
     // Collect non-base locale-strings that still need translation: either empty,
@@ -1179,18 +1185,20 @@ class Operations {
       );
     }
 
-    return OpResult(
-      result.failed.isEmpty,
-      '${outcome.phrase} and translated '
-      '${result.translated}/${targets.length} locale-strings'
-      '${_outcomeSuffix(result)}.${outcome.hint}',
-      <String, dynamic>{
-        'imported': keyCount,
-        'translated': result.translated,
-        'failed': _failedJson(result.failed),
-        'unchanged': _unchangedJson(result.unchanged),
-      },
-    );
+    return _withReview(
+        OpResult(
+          result.failed.isEmpty,
+          '${outcome.phrase} and translated '
+          '${result.translated}/${targets.length} locale-strings'
+          '${_outcomeSuffix(result)}.${outcome.hint}',
+          <String, dynamic>{
+            'imported': keyCount,
+            'translated': result.translated,
+            'failed': _failedJson(result.failed),
+            'unchanged': _unchangedJson(result.unchanged),
+          },
+        ),
+        keys: importedKeys);
   }
 
   /// Import what exists only on disk before a sync overwrites it: the
@@ -1355,6 +1363,61 @@ class Operations {
       'Not translated: this token does not have the Translate scope, so the '
       'base text is still in $locales. Create a token with the Translate '
       'scope (API keys page in the dashboard), then run `fl retranslate`.';
+
+  /// The rows of [f] the service left for a person, with why: `{key, locale,
+  /// reason}`, in [keys] and [locales] when given.
+  static List<Map<String, String>> reviewRows(
+    final FlavorData f, {
+    final Iterable<LanguageData>? languages,
+    final Set<String>? keys,
+    final List<String>? locales,
+    final Set<String> skipKeys = const <String>{},
+  }) =>
+      <Map<String, String>>[
+        for (final LanguageData l in languages ?? f.languages)
+          if (!l.isBase &&
+              (locales == null ||
+                  locales.contains(l.code) ||
+                  projectSpelling(l.code, locales) != null))
+            for (final TranslationEntry t in l.translations)
+              if (t.flaggedForReview &&
+                  !skipKeys.contains(t.key) &&
+                  (keys == null || keys.contains(t.key)))
+                <String, String>{
+                  'key': t.key,
+                  'locale': l.code,
+                  'reason': t.reviewReason,
+                },
+      ];
+
+  /// [r] ending with the rows the service left for review among [keys] in
+  /// [locales] (all when null).
+  Future<OpResult> _withReview(final OpResult r,
+      {final Set<String>? keys, final List<String>? locales}) async {
+    final ProjectData project;
+    try {
+      project = await client.getProject(projectId);
+    } on ManagementException {
+      return r;
+    }
+    final List<Map<String, String>> rows =
+        reviewRows(project.flavor(flavor), keys: keys, locales: locales);
+    if (rows.isEmpty) return r;
+    const int shown = 20;
+    return OpResult(
+      r.ok,
+      '${r.message}\nNeeds review (${rows.length}), left by the translator '
+      'for a person:\n${<String>[
+        for (final Map<String, String> m in rows.take(shown))
+          '  ${m['key']} [${m['locale']}]: '
+              '${m['reason']!.isEmpty ? 'no reason given' : m['reason']}',
+        if (rows.length > shown)
+          '  ... and ${rows.length - shown} more (`fl status --json` lists them)',
+      ].join('\n')}\nCheck each with `fl show <key>`, then `fl edit` it or '
+      'mark it checked.',
+      <String, dynamic>{...r.data, 'needs_review': rows},
+    );
+  }
 
   /// The message keys of an imported file: an ARB's, a catalog's, an
   /// ngx-translate file's flattened ones.
@@ -2047,7 +2110,7 @@ class Operations {
           'DRY RUN: would update "$full" [$code] (id $id).'
           '${keySettings ? ' ${_keySettingsSentence(full, platforms, maxLength)}' : ''}');
     }
-    await client.updateTranslation(
+    final Map<String, dynamic> updated = await client.updateTranslation(
       id,
       value: value,
       isPluralEnabled: isPluralEnabled,
@@ -2072,9 +2135,15 @@ class Operations {
             platforms: platforms,
             maxLength: maxLength,
             dryRun: false);
+    final List<String> warnings = <String>[
+      for (final Object? w
+          in (updated['warnings'] as List?) ?? const <Object?>[])
+        '$w',
+    ];
     return OpResult(
       settings?.ok ?? true,
       'Updated "$full" [$code].'
+      '${warnings.map((final String w) => '\n  ⚠ $w').join()}'
       '${outdated == 0 ? '' : ' $outdated translation(s) were written for the '
           'old text and are now marked for review: `fl retranslate --changed` '
           'redoes them.'}'
@@ -2083,6 +2152,7 @@ class Operations {
         'key': full,
         'locale': code,
         if (outdated > 0) 'outdated': outdated,
+        if (warnings.isNotEmpty) 'warnings': warnings,
         if (settings != null) ...settings.data,
       },
     );
@@ -2243,6 +2313,8 @@ class Operations {
         'checked': t.isChecked,
         'outdated': t.isOutdated,
         'ai': t.isAiTranslated,
+        'needs_review': t.flaggedForReview,
+        if (t.reviewReason.isNotEmpty) 'review_reason': t.reviewReason,
         'overrides': <Map<String, dynamic>>[
           for (final TextOverride o in t.overrides)
             <String, dynamic>{
@@ -2273,6 +2345,10 @@ class Operations {
       ];
       out.write('\n  ${r['locale']}: ${r['value']}'
           '${flags.isEmpty ? '' : '  (${flags.join(', ')})'}');
+      if (r['needs_review'] == true) {
+        out.write('\n    needs review: '
+            '${r['review_reason'] ?? 'no reason given (fl edit or fl lock it)'}');
+      }
       for (final Map<String, dynamic> o
           in r['overrides'] as List<Map<String, dynamic>>) {
         final List<String> of = <String>[
@@ -2555,6 +2631,26 @@ class Operations {
   }
 
   Future<OpResult> retranslate({
+    final List<String>? locales,
+    final bool dryRun = false,
+    final int chunkSize = _defaultChunkSize,
+    final bool acceptUnchanged = false,
+    final bool includeVariants = false,
+    final bool changed = false,
+    final String? target,
+  }) async {
+    final OpResult r = await _retranslate(
+        locales: locales,
+        dryRun: dryRun,
+        chunkSize: chunkSize,
+        acceptUnchanged: acceptUnchanged,
+        includeVariants: includeVariants,
+        changed: changed,
+        target: target);
+    return dryRun ? r : _withReview(r, locales: locales);
+  }
+
+  Future<OpResult> _retranslate({
     final List<String>? locales,
     final bool dryRun = false,
     final int chunkSize = _defaultChunkSize,
@@ -3222,9 +3318,15 @@ class Operations {
           overLimit[target] = (overLimit[target] ?? 0) + 1;
         }
       }
+      final int toReview = l.isBase
+          ? 0
+          : l.translations
+              .where((final TranslationEntry t) => t.flaggedForReview)
+              .length;
       rows.add(<String, dynamic>{
         'locale': l.code,
         'base': l.isBase,
+        if (toReview > 0) 'needs_review': toReview,
         'filled': filled,
         'untranslated': sameAsBase,
         'outdated': outdated,
@@ -3238,6 +3340,8 @@ class Operations {
         if (overLimit.isNotEmpty) 'over_limit': overLimit,
       });
     }
+    final List<Map<String, String>> reviewList =
+        reviewRows(f, languages: project.shipped(f), skipKeys: elsewhere);
     final bool narrowed =
         project.localPlatforms.length != project.platforms.length;
     return OpResult(
@@ -3248,6 +3352,8 @@ class Operations {
       <String, dynamic>{
         'flavor': f.name,
         'warnings': f.languageWarnings,
+        'needs_review_count': reviewList.length,
+        'needs_review': reviewList,
         'platforms': platformWires(project.platforms),
         if (narrowed) 'repo_platforms': platformWires(project.localPlatforms),
         'locales': rows,

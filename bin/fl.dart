@@ -1837,6 +1837,9 @@ class StatusCommand extends Command<int> with _ApiCommand {
         totalToCheck += toCheck;
         final String check =
             toCheck > 0 ? '  ⚠ $toCheck platform text(s) to check' : '';
+        final int toReview = (m['needs_review'] as int?) ?? 0;
+        final String review =
+            toReview > 0 ? '  ⚠ $toReview left for review' : '';
         final Map<String, dynamic> over =
             (m['over_limit'] as Map<String, dynamic>?) ?? <String, dynamic>{};
         over.forEach((final String t, final dynamic n) =>
@@ -1846,11 +1849,26 @@ class StatusCommand extends Command<int> with _ApiCommand {
             : '  ⚠ over the limit: ${over.entries.map((final MapEntry<String, dynamic> e) => '${e.value} on ${e.key}').join(', ')}';
         stdout.writeln(
           '  ${m['locale']}$tag: ${m['translated'] ?? m['filled']}/${m['total']} '
-          '(${m['translated_percent'] ?? m['percent']}%)$gap$old$check$long',
+          '(${m['translated_percent'] ?? m['percent']}%)$gap$old$check$review$long',
         );
       }
       for (final Object? w in (r.data['warnings'] as List?) ?? const []) {
         stdout.writeln('  ⚠ $w');
+      }
+      final List<dynamic> review =
+          (r.data['needs_review'] as List?) ?? const <dynamic>[];
+      if (review.isNotEmpty) {
+        stdout.writeln('\n${review.length} value(s) the translator left for '
+            'review:');
+        for (final dynamic row in review.take(20)) {
+          final Map<String, dynamic> m = row as Map<String, dynamic>;
+          stdout.writeln('  ${m['key']} [${m['locale']}]: '
+              '${(m['reason'] as String).isEmpty ? 'no reason given' : m['reason']}');
+        }
+        if (review.length > 20) {
+          stdout.writeln('  ... and ${review.length - 20} more '
+              '(`fl status --json` lists them)');
+        }
       }
       if (catalogs.isNotEmpty) {
         stdout.writeln('\nString Catalogs:');

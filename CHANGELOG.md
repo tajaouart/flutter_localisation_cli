@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.28.1] - 2026-12-08
+### Added
+- **Values the translator left for a person are shown.** The service marks some answers for
+  review with a reason (a text made only of placeholders kept in the source's order, an answer
+  equal to its source). `fl show <key>` prints "needs review: <reason>" under the locale,
+  `fl status` counts them per locale and lists them, `fl status --json` carries
+  `needs_review_count` and `needs_review` (key, locale, reason), and `fl import --translate`,
+  `fl retranslate` and `fl add --translate` end with the rows of their keys left for review.
+  A row only outdated by a new base text keeps its own "outdated" mark.
+- `fl edit` on a plural prints the warnings the service answers with, such as a plural form
+  the language uses that the value lacks.
+
 ## [1.28.0] - 2026-12-08
 ### Added
 - **`fl projects create <name>`** makes a project from the terminal:
