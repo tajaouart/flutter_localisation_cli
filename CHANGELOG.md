@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.28.2] - 2026-12-12
 ### Fixed
 - `fl import messages.arb` on a large Angular app failed with "Request Entity Too Large": the
   source locations of each message pushed a 3,500 message extraction over the gateway's 1 MB.
