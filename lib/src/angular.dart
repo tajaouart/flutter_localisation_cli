@@ -41,6 +41,24 @@ bool isAngularArbJson(final Object? parsed) {
   return false;
 }
 
+/// [doc] as sent to the service: compact, with every `x-locations` emptied.
+///
+/// The service reads only that the key is there, and the source and line of
+/// each message made `messages.arb` three quarters of its size: a 3,500
+/// message app went over the gateway's 1 MB and the import failed with 413.
+String angularUploadBody(final Map<String, dynamic> doc) =>
+    jsonEncode(<String, dynamic>{
+      for (final MapEntry<String, dynamic> e in doc.entries)
+        e.key: e.key.startsWith('@') &&
+                e.value is Map &&
+                (e.value as Map).containsKey('x-locations')
+            ? <String, dynamic>{
+                ...(e.value as Map).cast<String, dynamic>(),
+                'x-locations': const <Object>[],
+              }
+            : e.value,
+    });
+
 /// Messages of an extraction the service will not import, each with the fix.
 List<String> angularImportProblems(final Map<String, dynamic> doc) {
   final List<String> problems = <String>[];

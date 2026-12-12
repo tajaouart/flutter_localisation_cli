@@ -88,6 +88,8 @@ void main() {
     backend.imports.clear();
     backend.deletedKeys.clear();
     backend.importProblems = <String>[];
+    backend.keyPosts.clear();
+    backend.exportRefusals = <String>[];
     tmp = Directory(Directory.systemTemp
         .createTempSync('fl_cli_angular_test')
         .resolveSymbolicLinksSync());
@@ -185,6 +187,41 @@ void main() {
     expect(backend.imports.single.hasLanguage, isFalse);
     expect(r.out, contains('home.updated'));
     expect(r.out, contains('could not be imported'));
+  });
+
+  test('an extraction is sent without its source locations', () async {
+    // 3,500 messages with their locations passed the gateway's 1 MB: 413.
+    inApp('src/locale/messages.arb')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(kExtraction);
+    final Run r = await fl(<String>['import', 'src/locale/messages.arb']);
+    expect(r.code, 0, reason: r.err);
+    final String body = backend.imports.single.body;
+    expect(body, contains('"@home.title":{"x-locations":[]}'));
+    expect(body, isNot(contains('app.component.ts')));
+    expect(body, contains(r'"home.greeting":"Hi {$INTERPOLATION}"'));
+  });
+
+  test('add writes an Angular placeholder the way the service stores it',
+      () async {
+    final Run r =
+        await fl(<String>['add', 'home.handle', r'@{$handle} posts no more']);
+    expect(r.code, 0, reason: r.err);
+    expect(backend.keyPosts.single['base_value'], '@{handle} posts no more');
+  });
+
+  test('diff names the strings that stop the service writing the file',
+      () async {
+    inApp('src/locale/messages.arb')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(kExtraction);
+    backend.exportRefusals = <String>[
+      "key 'home.title' in en: a literal { or } in the text is not "
+          'supported; move it into a placeholder',
+    ];
+    final Run r = await fl(<String>['diff', 'src/locale/messages.arb']);
+    expect(r.code, isNot(0));
+    expect('${r.out}${r.err}', contains("key 'home.title' in en"));
   });
 
   test('a translated Angular file is imported as its own locale', () async {

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+### Fixed
+- `fl import messages.arb` on a large Angular app failed with "Request Entity Too Large": the
+  source locations of each message pushed a 3,500 message extraction over the gateway's 1 MB.
+  They are left out of the upload; the service only needs to see that the file has them.
+- `fl diff` on an Angular or ngx-translate file the service cannot write said only "Some strings
+  have no Angular equivalent."; it now names each string and why.
+- `fl add` and `fl edit` on an Angular project write `{$name}` as the placeholder `{name}`.
+  Kept as typed, the service stored a literal brace and then refused to export the language.
+
 ## [1.28.1] - 2026-12-08
 ### Added
 - **Values the translator left for a person are shown.** The service marks some answers for

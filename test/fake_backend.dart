@@ -217,6 +217,9 @@ class FakeBackend {
   /// `shorten` requests, in order.
   final List<Map<String, dynamic>> updates = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> keyPosts = <Map<String, dynamic>>[];
+
+  /// The strings a refused Angular export names, one sentence each.
+  List<String> exportRefusals = <String>[];
   final List<Map<String, dynamic>> shortens = <Map<String, dynamic>>[];
 
   Map<String, dynamic> _textFields(final String? code) => !platformText
@@ -561,6 +564,15 @@ class FakeBackend {
           'successful': <dynamic>[],
           'failed': <dynamic>[],
         },
+      }));
+    } else if (req.method == 'GET' &&
+        path == '/api/project/7/export/' &&
+        req.uri.queryParameters['format'] == 'angular' &&
+        exportRefusals.isNotEmpty) {
+      res.statusCode = 422;
+      res.write(jsonEncode(<String, dynamic>{
+        'error': 'Some strings have no Angular equivalent.',
+        'details': exportRefusals,
       }));
     } else if (req.method == 'GET' &&
         path == '/api/project/7/export/' &&

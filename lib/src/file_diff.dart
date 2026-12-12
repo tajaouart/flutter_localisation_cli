@@ -114,6 +114,20 @@ Map<String, String> arbMessages(final Map<String, dynamic> doc) =>
           e.key: e.value as String,
     };
 
+/// The service refuses a whole export when one string cannot be written in
+/// the format; its message alone did not say which string.
+Future<String> _refusalNamed(final Future<String> download) async {
+  try {
+    return await download;
+  } on ApiException catch (e) {
+    final List<Object?> details =
+        (e.body?['details'] as List?) ?? const <Object?>[];
+    if (e.statusCode != 422 || details.isEmpty) rethrow;
+    throw ManagementException(
+        '${e.message}\n${details.map((final Object? d) => '  $d').join('\n')}');
+  }
+}
+
 extension FileCompare on Operations {
   /// Compare a translation file with the language of the service it stands for.
   ///
@@ -176,9 +190,9 @@ extension FileCompare on Operations {
           : source
               ? base
               : match((parsed['@@locale'] as String?) ?? base);
-      final Map<String, dynamic> served =
-          jsonDecode(await client.downloadAngular(projectId, fl.id, code))
-              as Map<String, dynamic>;
+      final Map<String, dynamic> served = jsonDecode(await _refusalNamed(
+              client.downloadAngular(projectId, fl.id, code)))
+          as Map<String, dynamic>;
       return compareMessages(arbMessages(parsed), arbMessages(served),
           language: code, isBase: code == base, format: 'angular');
     }
@@ -199,9 +213,9 @@ extension FileCompare on Operations {
           }
         }
       }
-      final Map<String, dynamic> served =
-          jsonDecode(await client.downloadNgx(projectId, fl.id, code))
-              as Map<String, dynamic>;
+      final Map<String, dynamic> served = jsonDecode(
+              await _refusalNamed(client.downloadNgx(projectId, fl.id, code)))
+          as Map<String, dynamic>;
       return compareMessages(flattenNgx(parsed), flattenNgx(served),
           language: code, isBase: code == base, format: 'ngx');
     }

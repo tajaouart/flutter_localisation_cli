@@ -487,6 +487,9 @@ class Operations {
               <String, Object>{'id': e.id, 'key': e.key, 'locale': e.locale})
           .toList();
 
+  static final RegExp _angularPlaceholder =
+      RegExp(r'\{\$([A-Za-z_][A-Za-z0-9_]*)\}');
+
   /// Add a key with its base value, optionally AI-translating the other locales.
   Future<OpResult> add(
     final String key,
@@ -503,23 +506,31 @@ class Operations {
         ? null
         : (<String, int>{...maxLength}
           ..removeWhere((_, final int n) => n == 0));
-    if (platforms != null || limits != null) {
+    String value = baseValue;
+    if (platforms != null || limits != null || value.contains(r'{$')) {
       final ProjectData project = await client.getProject(projectId);
-      project.requirePlatformText("a key's platforms or max length");
-      final String? refused = _foreignPlatforms(project, platforms);
-      if (refused != null) return OpResult(false, refused);
+      if (platforms != null || limits != null) {
+        project.requirePlatformText("a key's platforms or max length");
+        final String? refused = _foreignPlatforms(project, platforms);
+        if (refused != null) return OpResult(false, refused);
+      }
+      // Same reason as in edit: {$NAME} is Angular's way to write {NAME}.
+      if (project.shipsAngular) {
+        value = value.replaceAllMapped(
+            _angularPlaceholder, (final Match m) => '{${m[1]}}');
+      }
     }
     if (dryRun) {
       return OpResult(
           true,
-          'DRY RUN: would add "$key" = "$baseValue"'
+          'DRY RUN: would add "$key" = "$value"'
           '${_keySettingsPhrase(platforms, limits)}'
           '${translate ? ' and AI-translate all other locales' : ''}.');
     }
     await client.addKey(
       projectId,
       key,
-      baseValue,
+      value,
       placeholders: placeholders,
       isPlaceholdersEnabled: isPlaceholdersEnabled,
       description: description,
@@ -928,8 +939,9 @@ class Operations {
     bool catalog;
     bool angularFile = false;
     bool ngxFile = false;
+    final Object? parsed;
     try {
-      final Object? parsed = jsonDecode(arbContent);
+      parsed = jsonDecode(arbContent);
       if (parsed is! Map<String, dynamic>) {
         return OpResult(
             false, 'Invalid ARB: top-level value must be a JSON object.');
@@ -1020,7 +1032,10 @@ class Operations {
           keys: _importedKeys(arbContent));
     }
     final Map<String, dynamic> importResponse = await client.importArb(
-        projectId, fl.id, lang, arbContent,
+        projectId,
+        fl.id,
+        lang,
+        angularFile ? angularUploadBody(parsed) : arbContent,
         overwriteExisting: overwrite,
         applyToAllLanguages: targetsBaseLanguage,
         // Ask the server to fill the locales in the SAME request. Older
@@ -2035,11 +2050,15 @@ class Operations {
         .firstWhere((final TranslationEntry t) => t.id == id);
     if (value != null && base != null) {
       // Angular's files write a placeholder {$NAME}; a value copied out of
-      // one names the same placeholder.
+      // one names the same placeholder. On an Angular project it is one even
+      // when the key does not list it yet: kept as typed, the service stores
+      // a literal brace and then refuses to export the whole language.
+      final bool angularText = project.shipsAngular && target == null;
       value = value.replaceAllMapped(
-          RegExp(r'\{\$([A-Za-z_][A-Za-z0-9_]*)\}'),
-          (final Match m) =>
-              base.placeholders.containsKey(m[1]) ? '{${m[1]}}' : m[0]!);
+          _angularPlaceholder,
+          (final Match m) => angularText || base.placeholders.containsKey(m[1])
+              ? '{${m[1]}}'
+              : m[0]!);
     }
     if (target != null || (keySettings && value == null && !otherFields)) {
       return _editPlatformText(
