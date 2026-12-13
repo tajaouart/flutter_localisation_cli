@@ -663,15 +663,15 @@ class Operations {
     final bool noteUntranslated = true,
   }) async {
     FileDiff? diff;
-    if (dryRun || prune) {
-      try {
-        diff = await compareFile(arbContent,
-            fileName: fileName, languageCode: languageCode);
-      } on ManagementException catch (e) {
-        if (prune) {
-          return OpResult(false,
-              'Nothing was imported: --prune needs to compare the file first. ${e.message}');
-        }
+    // Compared on every import, so a plain one says which keys the source
+    // file dropped: without it they stay on the service unnoticed.
+    try {
+      diff = await compareFile(arbContent,
+          fileName: fileName, languageCode: languageCode);
+    } on ManagementException catch (e) {
+      if (prune) {
+        return OpResult(false,
+            'Nothing was imported: --prune needs to compare the file first. ${e.message}');
       }
     }
     if (prune && diff != null && !diff.isBase) {
@@ -725,6 +725,17 @@ class Operations {
           <String, dynamic>{...r.data, 'diff': d.toJson()});
     }
     if (!r.ok) return r;
+    if (!prune) {
+      if (!d.isBase || d.gone.isEmpty) return r;
+      return OpResult(
+        true,
+        '${r.message}\n${d.gone.length} key(s) on the service are not in '
+        'the file: '
+        '${d.gone.take(10).join(', ')}${d.gone.length > 10 ? ' …' : ''}. '
+        '--prune deletes them (but for any added in the last 24 hours).',
+        <String, dynamic>{...r.data, 'gone': d.gone},
+      );
+    }
     final Object? serverPruned = r.data['pruned'];
     if (serverPruned is List<String>) {
       final List<String> unshipped =

@@ -302,6 +302,18 @@ void main() {
         contains('Deleted 1 key(s) the file no longer has: home.greeting'));
   });
 
+  test('a plain import names the keys the source no longer has, and keeps them',
+      () async {
+    writeSource(jsonEncode(
+        <String, String>{'@@locale': 'en', 'home.title': 'Hello world'}));
+    final Run r = await fl(<String>['import', 'src/locale/messages.arb']);
+    expect(r.code, 0, reason: r.err);
+    expect(r.out,
+        contains('1 key(s) on the service are not in the file: home.greeting'));
+    expect(r.out, contains('--prune deletes them'));
+    expect(backend.deletedKeys, isEmpty);
+  });
+
   test('--prune lets a service that prunes do it and says what it did',
       () async {
     backend.serverPrune =

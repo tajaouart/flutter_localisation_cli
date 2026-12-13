@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- A plain `fl import` of the source file names the keys the service holds and the file no longer
+  has. They used to stay on the service unnoticed, and `fl export` wrote them back into every
+  translation file; `--prune` deletes them.
+
 ## [1.28.2] - 2026-12-12
 ### Fixed
 - `fl import messages.arb` on a large Angular app failed with "Request Entity Too Large": the
