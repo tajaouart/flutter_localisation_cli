@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.28.3] - 2026-12-14
 ### Changed
 - A plain `fl import` of the source file names the keys the service holds and the file no longer
   has. They used to stay on the service unnoticed, and `fl export` wrote them back into every
