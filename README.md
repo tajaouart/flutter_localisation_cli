@@ -193,6 +193,13 @@ when it names none. A file in a language the project does not have is refused: a
 language first, or pass `--language <base>` to import it as the base text on purpose.
 Preview with `--dry-run`.
 
+The service reads the file before taking it. One sent as the source language that reads as
+another language is refused, because every other language is translated from the source:
+import it as the language it is, or pass `--confirm-language` when the language named is
+right. A translation file that reads as another language is imported with a warning, and so
+is a source text that sits unchanged in a translation and reads as that translation's
+language.
+
 The result says what the server actually wrote: keys written, keys skipped because they
 already hold a different value (pass `--overwrite` to replace them), and keys already
 identical. Importing one locale's translations replaces rows that still hold a copy of the
@@ -273,6 +280,15 @@ fl export path/to/dir  # just the write, to any directory
 you run them from. They warn first when `pubspec.yaml` lacks `generate: true`, and when the
 generator fails they print the end of its output, adding the `flutter pub add
 flutter_localisation` hint only when the pubspec really lacks it.
+
+**Texts that exist only on disk stop a sync too.** Every ARB is written from the service,
+so a translation typed into `app_en.arb` and not imported yet, or a text reworded in a file
+since the last sync, would be replaced. `pull`, `sync` and `export` name each one and refuse;
+`--adopt` (also on `fl sync`) imports them as their language first, `--discard-local` takes
+the service copy. The safe order by hand is: import the source file, import each translation
+file with `--language`, then sync. A text changed on the service and untouched here is simply
+taken; the CLI tells the two apart from `.dart_tool/flutterlocalisation/pulled.json`, written
+at each sync and not committed. A build agent (`CI`, `TF_BUILD`) is warned and goes on.
 
 **Keys that exist only on disk stop a sync.** Both paths rewrite the template from the
 service, so a key staged by hand for an import that never ran would vanish — it has

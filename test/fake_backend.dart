@@ -71,6 +71,15 @@ class ReceivedImport {
   String? get language => _field('selected_language_code');
   bool get autoTranslate => _field('auto_translate') == 'true';
   bool get prune => _field('prune') == 'true';
+  bool get overwrite => _field('overwrite_existing') == 'true';
+  bool get languageConfirmed => _field('language_confirmed') == 'true';
+
+  /// The uploaded file, parsed.
+  Map<String, dynamic> get file {
+    final int start = body.indexOf('{', body.indexOf('filename='));
+    final int end = body.lastIndexOf('}');
+    return jsonDecode(body.substring(start, end + 1)) as Map<String, dynamic>;
+  }
 
   String? _field(final String name) =>
       RegExp('name="$name"\\r?\\n\\r?\\n([^\\r\\n]*)')
@@ -194,6 +203,9 @@ class FakeBackend {
 
   /// What an import reports it left out, as the service words it.
   List<String> importProblems = <String>[];
+
+  /// The `warnings` an import answers with.
+  List<Map<String, Object>> importWarnings = <Map<String, Object>>[];
 
   /// Ids of every batch translation request, in order.
   final List<List<int>> translated = <List<int>>[];
@@ -635,6 +647,7 @@ class FakeBackend {
       imports.add(received);
       res.write(jsonEncode(<String, dynamic>{
         'import_status': 'success',
+        if (importWarnings.isNotEmpty) 'warnings': importWarnings,
         if (received.autoTranslate)
           'translation': <String, dynamic>{
             'status': 'success',

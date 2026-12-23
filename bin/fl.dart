@@ -34,6 +34,7 @@ import 'package:flutter_localisation_cli/src/guard.dart';
 import 'package:flutter_localisation_cli/src/init_detect.dart';
 import 'package:flutter_localisation_cli/src/job_progress.dart';
 import 'package:flutter_localisation_cli/src/l10n_doctor.dart';
+import 'package:flutter_localisation_cli/src/local_edits.dart';
 import 'package:flutter_localisation_cli/src/locales.dart';
 import 'package:flutter_localisation_cli/src/management_client.dart';
 import 'package:flutter_localisation_cli/src/platform.dart';
@@ -1129,6 +1130,13 @@ class ImportCommand extends Command<int> with _ApiCommand {
       help: 'Source file only: after the import, delete the keys the service '
           'has and the file no longer does. --dry-run lists them first.',
     );
+    argParser.addFlag(
+      'confirm-language',
+      negatable: false,
+      help: 'The service refuses a source file that reads as another '
+          'language than the project\'s source language. Pass this when the '
+          'file really is in that language.',
+    );
   }
 
   @override
@@ -1141,7 +1149,7 @@ class ImportCommand extends Command<int> with _ApiCommand {
   @override
   String get invocation =>
       'fl import <file.arb|file.xcstrings|locale.json> [--language <code>] '
-      '[--overwrite] [--translate] [--prune]';
+      '[--overwrite] [--translate] [--prune] [--confirm-language]';
 
   @override
   Future<int> run() async {
@@ -1182,6 +1190,7 @@ class ImportCommand extends Command<int> with _ApiCommand {
         dryRun: dryRun,
         prune: argResults!['prune'] as bool,
         fileName: fileName,
+        confirmLanguage: argResults!['confirm-language'] as bool,
       );
       return emit(r);
     } finally {
@@ -2412,15 +2421,37 @@ Future<int> _pullArbs(
       if (catalogOrphans.isNotEmpty) (file: catalogName, keys: catalogOrphans),
       if (ngxOrphans.isNotEmpty) (file: ngxBaseName, keys: ngxOrphans),
     ];
-    if (staged.isNotEmpty && !adopt && !discardLocal && fromInit) {
+    // A text is at risk the same way: the English of a key whose German
+    // was imported, a wording fixed in the file. A build agent is only
+    // warned: its checkout is thrown away, and without a record of the last
+    // sync a committed file older than the service reads the same as one
+    // with unsent work.
+    final List<LocalEdit> edits = project.shipsFlutter && !discardLocal
+        ? built.ops.unsentArbEdits(arbDir, project)
+        : const <LocalEdit>[];
+    final bool buildAgent = onBuildAgent();
+    final bool editsStop = edits.isNotEmpty && !buildAgent;
+    if (edits.isNotEmpty && buildAgent && !adopt) {
+      describeEdits(edits).forEach(stderr.writeln);
+      stderr.writeln('Warning: this build takes the service copy of them. '
+          'Import them from a checkout that has them: `fl pull --adopt`.');
+    }
+    if ((staged.isNotEmpty || editsStop) &&
+        !adopt &&
+        !discardLocal &&
+        fromInit) {
       for (final ({String file, List<String> keys}) entry in staged) {
         stdout.writeln(
             '${entry.file} ${entry.file.startsWith('The ') ? 'have' : 'has'} '
             '${entry.keys.length} key(s) the service does not have yet.');
       }
+      if (editsStop) {
+        stdout.writeln('The ARB files hold ${edits.length} text(s) the '
+            'service does not have yet.');
+      }
       return _kLocalOnlyKeys;
     }
-    if (staged.isNotEmpty && !adopt && !discardLocal) {
+    if ((staged.isNotEmpty || editsStop) && !adopt && !discardLocal) {
       for (final ({String file, List<String> keys}) entry in staged) {
         stderr.writeln(
             '${entry.file} ${entry.file.startsWith('The ') ? 'have' : 'has'} '
@@ -2432,6 +2463,7 @@ Future<int> _pullArbs(
           stderr.writeln('  … and ${entry.keys.length - 20} more.');
         }
       }
+      if (editsStop) describeEdits(edits).forEach(stderr.writeln);
       stderr.writeln('Syncing would overwrite the file and lose them. Either:\n'
           '  fl pull --adopt           import them first, then sync\n'
           '  fl pull --discard-local   drop them and take the service copy');
@@ -2528,6 +2560,32 @@ Future<int> _pullArbs(
       }
     }
 
+    // After the keys: importing the files beside the template may already
+    // have carried some of these texts.
+    bool adoptedEdits = false;
+    if (edits.isNotEmpty && adopt) {
+      if (cmd.dryRun) {
+        stdout.writeln('DRY RUN: would import ${edits.length} text(s) the '
+            'service does not have before syncing.');
+      } else {
+        final List<LocalEdit> left = staged.isEmpty
+            ? edits
+            : built.ops.unsentArbEdits(
+                arbDir, await built.client.getProject(built.ops.projectId));
+        if (left.isNotEmpty) {
+          say.writeln('Importing ${left.length} text(s) the service does '
+              'not have …');
+          final OpResult imported = await built.ops.adoptEdits(arbDir, left);
+          if (!imported.ok) {
+            stderr.writeln(imported.message);
+            return 1;
+          }
+          say.writeln('  ${imported.message.replaceAll('\n', '\n  ')}');
+          adoptedEdits = true;
+        }
+      }
+    }
+
     if (cmd.dryRun) {
       stdout.writeln('DRY RUN: would sync "$dir" to the service.');
       if (project.shipsIos && targets != null) {
@@ -2548,6 +2606,7 @@ Future<int> _pullArbs(
         appRoot: cfg.root ?? Directory.current.path,
       );
       if (outcome.ok) {
+        if (project.shipsFlutter) PulledState.record(arbDir);
         say.writeln('✓ Synced "$dir" to ${outcome.upstream}.');
         if (outcome.discardedAnything) {
           final List<String> what = <String>[
@@ -2613,7 +2672,8 @@ Future<int> _pullArbs(
       ngxDir: ngxDir,
       appRoot: cfg.root ?? Directory.current.path,
       targets: targets,
-      stale: (staged.isNotEmpty || project.shipsAngular) && adopt,
+      stale:
+          (staged.isNotEmpty || project.shipsAngular || adoptedEdits) && adopt,
       // The import above took what it could; the rest it refused.
       ngxKeepLocalOnly: ngxOrphans.isNotEmpty && adopt,
     );
@@ -2776,6 +2836,12 @@ class SyncCommand extends Command<int> with _ApiCommand {
         'codegen',
         defaultsTo: true,
         help: 'Regenerate the Dart with the flutter_localisation package.',
+      )
+      ..addFlag(
+        'adopt',
+        negatable: false,
+        help: 'Import what only the files on disk hold (new keys, and texts '
+            'the service does not have) before syncing, instead of refusing.',
       );
   }
 
@@ -2788,7 +2854,7 @@ class SyncCommand extends Command<int> with _ApiCommand {
       '"ios_permission_keys" in flutterlocalisation.json it ends with '
       '`fl native`.';
   @override
-  String get invocation => 'fl sync [<file.arb|file.xcstrings>]';
+  String get invocation => 'fl sync [<file.arb|file.xcstrings>] [--adopt]';
 
   @override
   Future<int> run() async {
@@ -2824,7 +2890,8 @@ class SyncCommand extends Command<int> with _ApiCommand {
       }
     }
 
-    final int pulled = await _pullArbs(this, adopt: rest.isNotEmpty);
+    final int pulled = await _pullArbs(this,
+        adopt: rest.isNotEmpty || argResults!['adopt'] as bool);
     if (pulled != 0) return pulled;
     if (!codegen || dryRun) return 0;
     final ({
@@ -3448,6 +3515,22 @@ class ExportCommand extends Command<int> with _ApiCommand {
                     '--translate`), or run `fl pull --adopt`'}, or force '
                 'with `--discard-local`.');
             return 1;
+          }
+          final List<LocalEdit> edits = project.shipsFlutter
+              ? built.ops.unsentArbEdits(arbDir, project)
+              : const <LocalEdit>[];
+          if (edits.isNotEmpty) {
+            describeEdits(edits).forEach(stderr.writeln);
+            if (onBuildAgent()) {
+              stderr.writeln('Warning: this build takes the service copy of '
+                  'them. Import them from a checkout that has them: '
+                  '`fl pull --adopt`.');
+            } else {
+              stderr.writeln('Exporting would overwrite them. Run `fl pull '
+                  '--adopt` to import them first, or force with '
+                  '`--discard-local`.');
+              return 1;
+            }
           }
         }
       }

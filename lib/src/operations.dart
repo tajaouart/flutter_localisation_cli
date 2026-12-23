@@ -15,6 +15,7 @@ import 'package:flutter_localisation_cli/src/exceptions.dart';
 import 'package:flutter_localisation_cli/src/file_diff.dart';
 import 'package:flutter_localisation_cli/src/icu.dart';
 import 'package:flutter_localisation_cli/src/job_progress.dart';
+import 'package:flutter_localisation_cli/src/local_edits.dart';
 import 'package:flutter_localisation_cli/src/locales.dart';
 import 'package:flutter_localisation_cli/src/management_client.dart';
 import 'package:flutter_localisation_cli/src/ngx.dart';
@@ -661,6 +662,7 @@ class Operations {
     final int chunkSize = _defaultChunkSize,
     final String? fileName,
     final bool noteUntranslated = true,
+    final bool confirmLanguage = false,
   }) async {
     FileDiff? diff;
     // Compared on every import, so a plain one says which keys the source
@@ -694,6 +696,7 @@ class Operations {
         chunkSize: chunkSize,
         fileName: fileName,
         noteUntranslated: noteUntranslated,
+        confirmLanguage: confirmLanguage,
         prune: prune && !dryRun);
     if (diff == null) return r;
     final FileDiff d = diff;
@@ -816,6 +819,7 @@ class Operations {
     final String? fileName,
     final bool noteUntranslated = true,
     final bool prune = false,
+    final bool confirmLanguage = false,
   }) async {
     Future<OpResult> run(final String? code) => _importArb(
           arbContent,
@@ -827,6 +831,7 @@ class Operations {
           fileName: fileName,
           noteUntranslated: noteUntranslated,
           prune: prune,
+          confirmLanguage: confirmLanguage,
         );
     if (languageCode != null) return run(languageCode);
 
@@ -945,6 +950,7 @@ class Operations {
     final int chunkSize = _defaultChunkSize,
     final String? fileName,
     final bool prune = false,
+    final bool confirmLanguage = false,
   }) async {
     int keyCount;
     bool catalog;
@@ -1056,6 +1062,7 @@ class Operations {
         autoTranslate: translate,
         translateAsync: translate,
         prune: prune,
+        languageConfirmed: confirmLanguage,
         fileName: fileName);
 
     final ({String phrase, String hint, Map<String, dynamic> data}) outcome =
@@ -1905,6 +1912,43 @@ class Operations {
       hint += ' ${problems.length} key(s) could not be imported:\n'
           '${problems.take(10).map((final String p) => '    $p').join('\n')}'
           '${problems.length > 10 ? '\n    ...' : ''}';
+    }
+    // The service read the file as another language than the one it was
+    // imported as. It refuses that for the source language; for a
+    // translation it goes through, and this is the only place it is said.
+    for (final Object? w
+        in (response['warnings'] as List?) ?? const <Object?>[]) {
+      if (w is Map && w['code'] == 'language_mismatch') {
+        hint += '\nWarning: the file reads as "${w['detected']}" and was '
+            'imported as "${w['chosen']}". If "${w['chosen']}" is not yet '
+            'translated in it, that is expected; if the wrong file or '
+            'language was named, import the right one with --overwrite.';
+        data['language_mismatch'] = <String, String>{
+          'detected': '${w['detected']}',
+          'chosen': '${w['chosen']}',
+        };
+      }
+      // A source text that was never written in the source language: the
+      // same text sits in a translation and reads as that language.
+      if (w is Map && w['code'] == 'source_in_other_language') {
+        final List<String> keys =
+            ((w['keys'] as List?) ?? const <Object?>[]).cast<String>();
+        final int count = (w['count'] as int?) ?? keys.length;
+        final String more = count > 10 ? ', and ${count - 10} more' : '';
+        hint += '\nWarning: $count "${w['source']}" text(s) are the same in '
+            '"${w['language']}" and read as "${w['language']}", so the '
+            '"${w['source']}" app shows them untranslated: '
+            '${keys.take(10).join(', ')}$more. Write them in '
+            '"${w['source']}" (fl edit <key> --locale ${w['source']} '
+            '--value "...").';
+        ((data['source_in_other_language'] ??= <Map<String, Object>>[]) as List)
+            .add(<String, Object>{
+          'language': '${w['language']}',
+          'source': '${w['source']}',
+          'count': count,
+          'keys': keys,
+        });
+      }
     }
     return (phrase: phrase, hint: hint, data: data);
   }
@@ -3586,6 +3630,9 @@ extension ArbExport on Operations {
           '${const JsonEncoder.withIndent('  ').convert(arb)}\n');
     }
 
+    // What the files hold now is what the service holds: the next pull tells
+    // a text changed here from one that is only older than the service's.
+    if (!dryRun) PulledState.record(dir);
     final Map<String, dynamic> base = written.firstWhere(
         (final Map<String, dynamic> w) => w['base'] == true,
         orElse: () => written.first);
@@ -3946,4 +3993,83 @@ Map<String, dynamic> inheritPlaceholders(
           ? Map<String, dynamic>.from(base[e.key] as Map)
           : e.value,
   };
+}
+
+/// Texts the ARB files hold and the service does not, before a pull
+/// overwrites them. See `local_edits.dart`.
+extension LocalEdits on Operations {
+  /// The texts in [arbDir] a pull of [project] would overwrite and lose.
+  List<LocalEdit> unsentArbEdits(
+      final String arbDir, final ProjectData project) {
+    final FlavorData f = project.flavor(flavor);
+    final String? baseCode = project.baseLanguage(flavor)?.code;
+    if (baseCode == null) return const <LocalEdit>[];
+    final Set<String> notFlutter = <String>{
+      for (final LanguageData l in f.languages)
+        for (final TranslationEntry t in l.translations)
+          if (!t.shipsTo(AppPlatform.flutter)) t.key,
+    };
+    final Map<String, String> files = <String, String>{};
+    final Map<String, Map<String, String>> service =
+        <String, Map<String, String>>{};
+    // The files and texts `exportArbs` writes, by the same rules.
+    for (final LanguageData lang in project.shipped(f)) {
+      final String tag = fileTagFor(lang.code,
+          (final String t) => File('$arbDir/app_$t.arb').existsSync());
+      files[lang.code] = 'app_$tag.arb';
+      service[lang.code] = <String, String>{
+        for (final TranslationEntry t in lang.translations)
+          if (t.key.isNotEmpty && !notFlutter.contains(t.key))
+            t.key: t.textFor(AppPlatform.flutter.wire),
+      };
+    }
+    return unsentEdits(
+      dir: arbDir,
+      files: files,
+      service: service,
+      baseCode: baseCode,
+      state: PulledState.read(arbDir),
+    );
+  }
+
+  /// Import [edits] and nothing else: for each file, the keys named, with
+  /// their text replacing what the service holds. The source file goes
+  /// first, so its translations are read against the new source text.
+  Future<OpResult> adoptEdits(
+      final String arbDir, final List<LocalEdit> edits) async {
+    final String? baseCode =
+        (await client.getProject(projectId)).baseLanguage(flavor)?.code;
+    final Map<String, List<LocalEdit>> byLocale = <String, List<LocalEdit>>{};
+    for (final LocalEdit e in edits) {
+      byLocale.putIfAbsent(e.locale, () => <LocalEdit>[]).add(e);
+    }
+    final List<String> order = <String>[
+      if (byLocale.containsKey(baseCode)) baseCode!,
+      for (final String code in byLocale.keys)
+        if (code != baseCode) code,
+    ];
+    final List<String> lines = <String>[];
+    for (final String code in order) {
+      final List<LocalEdit> mine = byLocale[code]!;
+      final String file = mine.first.file;
+      final OpResult r = await _importResolved(
+        arbSlice(File('$arbDir/$file'), mine.map((final LocalEdit e) => e.key)),
+        languageCode: code,
+        overwrite: true,
+        fileName: file,
+        noteUntranslated: false,
+      );
+      if (!r.ok) {
+        return OpResult(
+            false, <String>[...lines, '$file: ${r.message}'].join('\n'));
+      }
+      lines.add('$file ($code): ${r.message}');
+    }
+    return OpResult(true, lines.join('\n'), <String, dynamic>{
+      'adopted_texts': <Map<String, String>>[
+        for (final LocalEdit e in edits)
+          <String, String>{'file': e.file, 'locale': e.locale, 'key': e.key},
+      ],
+    });
+  }
 }

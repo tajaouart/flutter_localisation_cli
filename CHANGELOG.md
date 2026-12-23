@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.29.0] - 2026-12-23
+### Added
+- **A sync no longer drops texts the service never received.** `fl pull`, `fl sync` and
+  `fl export` write every ARB from the service. A translation typed into `app_en.arb` and not
+  imported yet, or a text reworded in a file after the last sync, was replaced without a word:
+  importing the source file, syncing, and only then importing the translation file lost the
+  translations. They now stop, name each text and why, and offer the two ways on:
+  `--adopt` imports those texts as their language and then syncs, `--discard-local` takes the
+  service copy. `fl sync` gains `--adopt`. A text changed on the service and untouched in the
+  file is still taken. On a build agent (`CI`, `TF_BUILD`) the texts are named as a warning and
+  the build goes on with the service copy.
+- The CLI keeps what the last sync wrote in `.dart_tool/flutterlocalisation/pulled.json`
+  (not committed) to tell a text edited here from one edited on the service.
+- `fl import --confirm-language`: the service now refuses a file sent as the source language
+  when it reads as another one (an English file imported as the German source with
+  `--overwrite` replaced every source text). The flag says the language named is right.
+- An import says when the service read the file as another language than the one it was
+  imported as, and names source texts that sit unchanged in a translation and read as that
+  translation's language (`--json`: `language_mismatch`, `source_in_other_language`).
+
 ## [1.28.3] - 2026-12-14
 ### Changed
 - A plain `fl import` of the source file names the keys the service holds and the file no longer

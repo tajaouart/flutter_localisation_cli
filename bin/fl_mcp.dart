@@ -23,6 +23,7 @@
 library;
 
 import 'package:flutter_localisation_cli/src/self_update.dart';
+import 'package:flutter_localisation_cli/src/local_edits.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -867,7 +868,7 @@ List<Map<String, dynamic>> _toolDefinitions() => <Map<String, dynamic>>[
             'there is not, so a dirty clone, a stale local commit, a wrong git '
             'credential or an unlinked repo can never block it. Never run git '
             'commands in the ARB directory yourself. It refuses only when the '
-            'template holds keys the service does not have (they would be '
+            'files hold keys or texts the service does not have (they would be '
             'overwritten away) — import those first, or pass adopt=true to import '
             'them as part of the pull. After it lands, the Dart still has to be '
             'regenerated in the app repo (`dart run flutter_localisation <arb_root> '
@@ -884,7 +885,7 @@ List<Map<String, dynamic>> _toolDefinitions() => <Map<String, dynamic>>[
             'adopt': <String, dynamic>{
               'type': 'boolean',
               'description':
-                  'Import keys that exist only on disk instead of refusing.',
+                  'Import keys and texts that exist only on disk instead of refusing.',
               'default': false,
             },
             'discard_local': <String, dynamic>{
@@ -1137,6 +1138,32 @@ Future<void> _callTool(
         return;
       }
 
+      // A text only the files hold is lost the same way a key is.
+      final List<LocalEdit> edits = p.shipsFlutter && !discardLocal
+          ? ops.unsentArbEdits(arbDir, p)
+          : const <LocalEdit>[];
+      if (edits.isNotEmpty &&
+          orphans.isEmpty &&
+          catalogOrphans.isEmpty &&
+          !adopt) {
+        _toolResult(id, <String, dynamic>{
+          'ok': false,
+          'local_only_texts': <Map<String, String>>[
+            for (final LocalEdit e in edits)
+              <String, String>{
+                'file': e.file,
+                'key': e.key,
+                'local': e.local,
+                'service': e.service,
+              },
+          ],
+          'message': '${describeEdits(edits).join('\n')}\n'
+              'Syncing would overwrite the file and lose them. Call again '
+              'with adopt=true to import them first; discard_local=true '
+              'takes the service copy instead.',
+        });
+        return;
+      }
       if ((orphans.isNotEmpty || catalogOrphans.isNotEmpty) &&
           !adopt &&
           !discardLocal) {
@@ -1186,6 +1213,25 @@ Future<void> _callTool(
           return;
         }
         steps.add(imported.message);
+      }
+      if (edits.isNotEmpty && adopt) {
+        // Importing the files beside the template may have carried some.
+        final List<LocalEdit> left = orphans.isEmpty
+            ? edits
+            : ops.unsentArbEdits(
+                arbDir, await _client.getProject(ops.projectId));
+        if (left.isNotEmpty) {
+          final OpResult imported = await ops.adoptEdits(arbDir, left);
+          if (!imported.ok) {
+            _toolResult(id, <String, dynamic>{
+              'ok': false,
+              'message':
+                  'Importing the local texts failed: ${imported.message}',
+            });
+            return;
+          }
+          steps.add(imported.message);
+        }
       }
       if (ngxOrphans.isNotEmpty && adopt) {
         final OpResult imported = await ops.importArb(
@@ -1263,6 +1309,7 @@ Future<void> _callTool(
               appRoot: cfg.root ?? Directory.current.path,
             );
       if (outcome.ok) {
+        if (p.shipsFlutter) PulledState.record(arbDir);
         final bool angularOk = await writeAngular();
         if (angularFiles != null) steps.add(angularFiles!.message);
         _toolResult(id, <String, dynamic>{

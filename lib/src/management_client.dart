@@ -1138,6 +1138,7 @@ class ManagementClient {
     final bool autoTranslate = false,
     final bool translateAsync = false,
     final bool prune = false,
+    final bool languageConfirmed = false,
     final String? fileName,
   }) async {
     final Uri uri = _uri('/api/project/$projectId/import-arb/');
@@ -1175,6 +1176,9 @@ class ManagementClient {
         // the platform off a key other platforms ship too; one that predates
         // keys per platform ignores the field and answers without `pruned`.
         if (prune) req.fields['prune'] = 'true';
+        // The service refuses a source file that reads as another language
+        // until the caller says the language is right.
+        if (languageConfirmed) req.fields['language_confirmed'] = 'true';
         res = await _exchange(req, 'POST $path');
       } on ManagementException {
         rethrow;
