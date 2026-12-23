@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_localisation_cli/src/angular.dart';
+import 'package:flutter_localisation_cli/src/arb_sync.dart';
 import 'package:flutter_localisation_cli/src/call_budget.dart';
 import 'package:flutter_localisation_cli/src/exceptions.dart';
 import 'package:flutter_localisation_cli/src/file_diff.dart';
@@ -3997,7 +3998,74 @@ Map<String, dynamic> inheritPlaceholders(
 
 /// Texts the ARB files hold and the service does not, before a pull
 /// overwrites them. See `local_edits.dart`.
+/// What the files of an app hold that the service never received, and that
+/// writing them from the service would therefore lose. `fl pull`, `fl sync`,
+/// `fl export` and the MCP `pull_arbs` all ask [LocalEdits.localWork] for it,
+/// so a new kind of unsent work is added in one place.
+class LocalWork {
+  const LocalWork({
+    this.templateKeys = const <String>[],
+    this.catalogKeys = const <String>[],
+    this.ngxKeys = const <String>[],
+    this.texts = const <LocalEdit>[],
+  });
+
+  /// Keys only the Flutter template ARB has.
+  final List<String> templateKeys;
+
+  /// Keys only the String Catalog(s) have.
+  final List<String> catalogKeys;
+
+  /// Keys only the ngx-translate base file has.
+  final List<String> ngxKeys;
+
+  /// Texts of the ARB files the service does not hold.
+  final List<LocalEdit> texts;
+
+  List<String> get keys =>
+      <String>[...templateKeys, ...catalogKeys, ...ngxKeys];
+
+  bool get isEmpty => keys.isEmpty && texts.isEmpty;
+}
+
 extension LocalEdits on Operations {
+  /// The unsent work in the files of [project]. [targets] are the catalogs of
+  /// an app that has several; without them [catalogDir] holds the one.
+  LocalWork localWork(
+    final ProjectData project, {
+    required final String arbDir,
+    required final String catalogDir,
+    required final String ngxDir,
+    final List<CatalogTarget>? targets,
+  }) {
+    final LanguageData? base = project.baseLanguage(flavor);
+    if (base == null) return const LocalWork();
+    final Set<String> serviceKeys = <String>{
+      for (final TranslationEntry t in base.translations)
+        if (t.key.isNotEmpty) t.key,
+    };
+    final String template = 'app_${base.code.replaceAll('-', '_')}.arb';
+    return LocalWork(
+      templateKeys: project.shipsFlutter
+          ? localOnlyKeys(File('$arbDir/$template'), serviceKeys)
+          : const <String>[],
+      catalogKeys: !project.shipsIos
+          ? const <String>[]
+          : targets != null
+              ? localOnlyTargetKeys(targets, serviceKeys)
+              : localOnlyCatalogKeys(
+                  File('$catalogDir/$kLocalizableCatalog'), serviceKeys),
+      ngxKeys: project.shipsNgx
+          ? localOnlyNgxKeys(
+              File('$ngxDir/${ngxFileName(base.code)}'), serviceKeys,
+              messageformat: project.ngxMessageformat)
+          : const <String>[],
+      texts: project.shipsFlutter
+          ? unsentArbEdits(arbDir, project)
+          : const <LocalEdit>[],
+    );
+  }
+
   /// The texts in [arbDir] a pull of [project] would overwrite and lose.
   List<LocalEdit> unsentArbEdits(
       final String arbDir, final ProjectData project) {

@@ -81,7 +81,7 @@ Read strings with `context.tr.someKey`. `TranslationProvider` must sit below `Ma
 - [ ] Use the key in code: `context.tr.checkoutButton`.
 - [ ] Check: `fl status` shows completion per locale.
 
-A pull or sync refuses when a key, or a text in any ARB, exists only on disk (a translation never imported, a text reworded since the last sync). `fl pull --adopt` imports it first, along with the ARBs of the other languages beside the template; `--discard-local` drops it. `fl import app_en.arb` without `--language` imports as the language the file names (`@@locale`, else the file name), not as the base.
+A pull or sync refuses when a key, or a text in any ARB, exists only on disk (a translation never imported, a text reworded since the last sync). That is work somebody has not sent yet: `fl pull --adopt` imports it first, along with the ARBs of the other languages beside the template. `--discard-local` drops it, so use it only when the user says to. `fl import` refuses a file sent as the source language that reads as another language: the `--language` is wrong, and `--confirm-language` is only for when the user confirms the language. `fl import app_en.arb` without `--language` imports as the language the file names (`@@locale`, else the file name), not as the base.
 
 A new project: `fl projects create "My app" --platform flutter --languages en,fr` prints its id and, run inside an app, writes it into `flutterlocalisation.json`; then `fl init`.
 

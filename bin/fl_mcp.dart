@@ -193,7 +193,7 @@ Future<void> _handle(final Map<String, dynamic> msg) async {
       _reply(id, <String, dynamic>{});
       return;
     case 'tools/list':
-      _reply(id, <String, dynamic>{'tools': _toolDefinitions()});
+      _reply(id, <String, dynamic>{'tools': toolDefinitions()});
       return;
     case 'tools/call':
       await _callTool(
@@ -254,7 +254,7 @@ Map<String, dynamic> get _projectProps => <String, dynamic>{
       },
     };
 
-List<Map<String, dynamic>> _toolDefinitions() => <Map<String, dynamic>>[
+List<Map<String, dynamic>> toolDefinitions() => <Map<String, dynamic>>[
       <String, dynamic>{
         'name': 'sync_native_locales',
         'description':
@@ -1108,23 +1108,18 @@ Future<void> _callTool(
       };
       final File templateFile = File('$arbDir/$template');
       final File catalogFile = File('$catalogDir/$kLocalizableCatalog');
-      final List<String> orphans = p.shipsFlutter
-          ? localOnlyKeys(templateFile, serviceKeys)
-          : <String>[];
       final List<CatalogTarget>? targets =
           a['dir'] == null ? cfg.xcstringsCatalogs : null;
-      final List<String> catalogOnly = !p.shipsIos
-          ? <String>[]
-          : targets != null
-              ? localOnlyTargetKeys(targets, serviceKeys)
-              : localOnlyCatalogKeys(catalogFile, serviceKeys);
-      // ngx-translate's base file is rewritten by the pull, like a template.
       final String ngxDir = (a['dir'] as String?) ?? cfg.ngxLocaleDir;
       final File ngxBase = File('$ngxDir/${ngxFileName(base.code)}');
-      final List<String> ngxOrphans = p.shipsNgx
-          ? localOnlyNgxKeys(ngxBase, serviceKeys,
-              messageformat: p.ngxMessageformat)
-          : <String>[];
+      final LocalWork work = ops.localWork(p,
+          arbDir: arbDir,
+          catalogDir: catalogDir,
+          ngxDir: ngxDir,
+          targets: targets);
+      final List<String> orphans = work.templateKeys;
+      final List<String> catalogOnly = work.catalogKeys;
+      final List<String> ngxOrphans = work.ngxKeys;
       final List<String> catalogOrphans = <String>[
         ...catalogOnly,
         ...ngxOrphans,
@@ -1147,9 +1142,8 @@ Future<void> _callTool(
       }
 
       // A text only the files hold is lost the same way a key is.
-      final List<LocalEdit> edits = p.shipsFlutter && !discardLocal
-          ? ops.unsentArbEdits(arbDir, p)
-          : const <LocalEdit>[];
+      final List<LocalEdit> edits =
+          discardLocal ? const <LocalEdit>[] : work.texts;
       if (edits.isNotEmpty &&
           orphans.isEmpty &&
           catalogOrphans.isEmpty &&

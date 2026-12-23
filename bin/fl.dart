@@ -47,11 +47,9 @@ import 'package:flutter_localisation_cli/src/repo_url.dart';
 import 'package:flutter_localisation_cli/src/version.dart';
 import 'package:flutter_localisation_cli/src/xcstrings.dart';
 
-Future<void> main(final List<String> args) async {
-  if (!args.contains('upgrade')) {
-    final int? newer = await runNewerIfAny(args);
-    if (newer != null) exit(newer);
-  }
+/// Every command with its options. `test/surfaces_test.dart` reads it to hold
+/// the MCP server to the same list.
+CommandRunner<int> buildRunner() {
   final CommandRunner<int> runner = CommandRunner<int>(
     'fl',
     'FlutterLocalisation management CLI: manage the strings of a Flutter, iOS or Angular app from the terminal.',
@@ -108,6 +106,15 @@ Future<void> main(final List<String> args) async {
   runner.addCommand(LockCommand(lock: true));
   runner.addCommand(LockCommand(lock: false));
   runner.addCommand(UpgradeCommand());
+  return runner;
+}
+
+Future<void> main(final List<String> args) async {
+  if (!args.contains('upgrade')) {
+    final int? newer = await runNewerIfAny(args);
+    if (newer != null) exit(newer);
+  }
+  final CommandRunner<int> runner = buildRunner();
 
   try {
     ArgResults top = runner.parse(args);
@@ -2395,25 +2402,21 @@ Future<int> _pullArbs(
     // imported would disappear. Stop, name them, and offer both answers.
     // Each platform's file is checked on its own; the catalog is the only
     // place an iOS developer's new key can be.
-    final List<String> orphans = project.shipsFlutter
-        ? localOnlyKeys(template, serviceKeys)
-        : <String>[];
-    final List<String> catalogOrphans = !project.shipsIos
-        ? <String>[]
-        : targets != null
-            ? localOnlyTargetKeys(targets, serviceKeys)
-            : localOnlyCatalogKeys(catalog, serviceKeys);
+    final String ngxDir = cfg.ngxLocaleDir;
+    final LocalWork work = built.ops.localWork(project,
+        arbDir: arbDir,
+        catalogDir: catalogDir,
+        ngxDir: ngxDir,
+        targets: targets);
+    final List<String> orphans = work.templateKeys;
+    final List<String> catalogOrphans = work.catalogKeys;
     final String catalogName = targets == null
         ? kLocalizableCatalog
         : 'The ${targets.length} catalogs of "xcstrings_catalogs"';
     // ngx-translate's base file is written by the pull like a Flutter
     // template, so a key only it holds is at risk the same way.
-    final String ngxDir = cfg.ngxLocaleDir;
     final File ngxBase = File('$ngxDir/${ngxFileName(base.code)}');
-    final List<String> ngxOrphans = project.shipsNgx
-        ? localOnlyNgxKeys(ngxBase, serviceKeys,
-            messageformat: project.ngxMessageformat)
-        : <String>[];
+    final List<String> ngxOrphans = work.ngxKeys;
     final String ngxBaseName = path.relative(ngxBase.path);
     final List<({String file, List<String> keys})> staged =
         <({String file, List<String> keys})>[
@@ -2426,9 +2429,8 @@ Future<int> _pullArbs(
     // warned: its checkout is thrown away, and without a record of the last
     // sync a committed file older than the service reads the same as one
     // with unsent work.
-    final List<LocalEdit> edits = project.shipsFlutter && !discardLocal
-        ? built.ops.unsentArbEdits(arbDir, project)
-        : const <LocalEdit>[];
+    final List<LocalEdit> edits =
+        discardLocal ? const <LocalEdit>[] : work.texts;
     final bool buildAgent = onBuildAgent();
     final bool editsStop = edits.isNotEmpty && !buildAgent;
     if (edits.isNotEmpty && buildAgent && !adopt) {
@@ -3469,39 +3471,23 @@ class ExportCommand extends Command<int> with _ApiCommand {
       if (!(argResults!['discard-local'] as bool)) {
         final LanguageData? base = project.baseLanguage(built.ops.flavor);
         if (base != null) {
-          final Set<String> serviceKeys = <String>{
-            for (final TranslationEntry t in base.translations)
-              if (t.key.isNotEmpty) t.key,
-          };
           final String template = 'app_${base.code.replaceAll('-', '_')}.arb';
+          final String ngxDir = positional ?? cfg.ngxLocaleDir;
+          final LocalWork work = built.ops.localWork(project,
+              arbDir: arbDir,
+              catalogDir: catalogDir,
+              ngxDir: ngxDir,
+              targets: targets);
           final List<({String file, List<String> keys})> staged =
               <({String file, List<String> keys})>[
-            if (project.shipsFlutter)
-              (
-                file: '$arbDir/$template',
-                keys: localOnlyKeys(File('$arbDir/$template'), serviceKeys),
-              ),
-            if (project.shipsIos && targets != null)
-              (
-                file: 'the catalogs of "xcstrings_catalogs"',
-                keys: localOnlyTargetKeys(targets, serviceKeys),
-              )
-            else if (project.shipsIos)
-              (
-                file: '$catalogDir/$kLocalizableCatalog',
-                keys: localOnlyCatalogKeys(
-                    File('$catalogDir/$kLocalizableCatalog'), serviceKeys),
-              ),
-            if (project.shipsNgx)
-              (
-                file: '${positional ?? cfg.ngxLocaleDir}/'
-                    '${ngxFileName(base.code)}',
-                keys: localOnlyNgxKeys(
-                    File('${positional ?? cfg.ngxLocaleDir}/'
-                        '${ngxFileName(base.code)}'),
-                    serviceKeys,
-                    messageformat: project.ngxMessageformat),
-              ),
+            (file: '$arbDir/$template', keys: work.templateKeys),
+            (
+              file: targets != null
+                  ? 'the catalogs of "xcstrings_catalogs"'
+                  : '$catalogDir/$kLocalizableCatalog',
+              keys: work.catalogKeys,
+            ),
+            (file: '$ngxDir/${ngxFileName(base.code)}', keys: work.ngxKeys),
           ];
           for (final ({String file, List<String> keys}) entry in staged) {
             if (entry.keys.isEmpty) continue;
@@ -3516,9 +3502,7 @@ class ExportCommand extends Command<int> with _ApiCommand {
                 'with `--discard-local`.');
             return 1;
           }
-          final List<LocalEdit> edits = project.shipsFlutter
-              ? built.ops.unsentArbEdits(arbDir, project)
-              : const <LocalEdit>[];
+          final List<LocalEdit> edits = work.texts;
           if (edits.isNotEmpty) {
             describeEdits(edits).forEach(stderr.writeln);
             if (onBuildAgent()) {

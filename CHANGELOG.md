@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.2] - 2026-12-23
+### Changed
+- The agent skill says when `--discard-local` and `--confirm-language` may be used: only when
+  the user says so. It used to offer `--discard-local` as the plain way past a refused pull.
+- `fl pull`, `fl export` and the MCP `pull_arbs` find unsent work with one shared check, and a
+  test holds every `fl` option to an MCP counterpart or a stated reason.
+
 ## [1.29.1] - 2026-12-23
 ### Added
 - MCP `import_arb` takes `confirm_language`, the answer to the service refusing a source file
