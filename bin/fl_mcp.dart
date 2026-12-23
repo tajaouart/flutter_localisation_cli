@@ -22,6 +22,7 @@
 /// Run: `dart run flutter_localisation:fl_mcp`
 library;
 
+import 'package:flutter_localisation_cli/src/run_by.dart';
 import 'package:flutter_localisation_cli/src/self_update.dart';
 import 'package:flutter_localisation_cli/src/local_edits.dart';
 import 'dart:convert';
@@ -179,6 +180,13 @@ Future<void> _handle(final Map<String, dynamic> msg) async {
 
   switch (method) {
     case 'initialize':
+      // The agent names itself here ("claude-code", "github-copilot"); a
+      // server started by one that does not is named from the environment.
+      final Object? info =
+          (msg['params'] as Map<String, dynamic>?)?['clientInfo'];
+      final String agent =
+          runByName(info is Map ? '${info['name'] ?? ''}' : '');
+      if (agent.isNotEmpty && runBy().isNotEmpty) _client.startedBy = agent;
       _reply(id, <String, dynamic>{
         'protocolVersion': _protocolVersion,
         'capabilities': <String, dynamic>{'tools': <String, dynamic>{}},

@@ -14,6 +14,7 @@ import 'dart:io' show HttpClient, Platform, stderr;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 
+import 'package:flutter_localisation_cli/src/run_by.dart';
 import 'package:flutter_localisation_cli/src/exceptions.dart';
 import 'package:flutter_localisation_cli/src/platform.dart';
 import 'package:flutter_localisation_cli/src/locales.dart';
@@ -704,14 +705,19 @@ class ManagementClient {
   /// can answer with the one to update to.
   Map<String, String> get _identity {
     final String dart = Platform.version.split(' ').first;
+    final String by = startedBy ??= runBy();
     return <String, String>{
       'X-FL-Client': '$clientName/$kCliVersion',
       // pub or npm: the service answers with the command that updates this copy.
       'X-FL-Install': installedByNpm() ? 'npm' : 'pub',
-      'User-Agent':
-          '$clientName/$kCliVersion (dart $dart; ${Platform.operatingSystem})',
+      'User-Agent': '$clientName/$kCliVersion (dart $dart; '
+          '${Platform.operatingSystem}${by.isEmpty ? '' : '; via $by'})',
     };
   }
+
+  /// What started this client (see `run_by.dart`). The MCP server sets it to
+  /// the agent that connected; `fl` reads its environment.
+  String? startedBy;
 
   /// How long one request may take, connection to last byte.
   ///

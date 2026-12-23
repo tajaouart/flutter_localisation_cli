@@ -132,6 +132,7 @@ void main() {
       'capabilities': <String, dynamic>{},
       'clientInfo': <String, String>{'name': 'test', 'version': '0'},
     });
+
     expect((init['result'] as Map<String, dynamic>)['serverInfo'],
         containsPair('name', 'flutter-localisation'));
 
@@ -166,6 +167,15 @@ void main() {
     expect(projects, hasLength(1));
     expect(projects.first, containsPair('name', 'Gush'));
     expect(projects.first, containsPair('platforms', <String>['ios']));
+  });
+
+  test('requests name the agent that connected', () async {
+    backend.userAgents.clear();
+    await mcp.call('list_projects');
+    // initialize above gave clientInfo.name "test".
+    expect(backend.userAgents, isNotEmpty);
+    expect(backend.userAgents, everyElement(endsWith('; via test)')));
+    expect(backend.userAgents, everyElement(startsWith('fl_mcp/')));
   });
 
   test(

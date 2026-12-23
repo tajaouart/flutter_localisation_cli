@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0] - 2026-12-24
+### Added
+- `fl` and `fl_mcp` tell the service, in one word, what started them: a coding agent
+  (`claude-code`, `github-copilot`, `cursor`, ...), a build system (`azure-pipelines`,
+  `github-actions`, ...), a `terminal` or a `script`. It rides at the end of the user agent
+  (`fl/1.30.0 (dart 3.13.1; macos; via claude-code)`). `FL_NO_RUN_BY=1` sends nothing.
+
 ## [1.29.2] - 2026-12-23
 ### Changed
 - The agent skill says when `--discard-local` and `--confirm-language` may be used: only when

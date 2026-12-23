@@ -630,6 +630,12 @@ run in a build (`CI` or `TF_BUILD` set), and every time when the service says wh
 matters. `fl_mcp` hands it to the agent once per session. Set `FL_NO_UPDATE_NOTICE=1` to
 silence it.
 
+They also say, in one word, what started them: a coding agent (`claude-code`,
+`github-copilot`, `cursor`, `gemini`, `codex`), a build system (`azure-pipelines`,
+`github-actions`, `gitlab-ci`), a `terminal` or a `script`. `fl` reads it from the variables
+those tools set; `fl_mcp` takes the name the agent gives when it connects. Nothing else about
+the machine or the session is sent. Set `FL_NO_RUN_BY=1` to send nothing.
+
 Installed with `dart pub global activate`, `fl` and `fl_mcp` also update themselves: when one
 starts and pub.dev has a newer version, it installs it and runs it instead, so an MCP server
 opened after a release is the release. Not in CI, not for a checkout, a binary or the npm

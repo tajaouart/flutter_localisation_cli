@@ -311,8 +311,44 @@ void main() {
     test('every request names the client and its version', () async {
       expect((await fl(<String>['pull'])).code, 0);
       expect(backend.clients, everyElement('fl/$version'));
-      expect(backend.userAgents,
-          everyElement(matches('^fl/$version \\(dart [0-9.]+; [a-z]+\\)\$')));
+      expect(
+          backend.userAgents,
+          everyElement(matches(
+              '^fl/$version \\(dart [0-9.]+; [a-z]+; via [a-z0-9.-]+\\)\$')));
+    });
+
+    test('every request says what started the CLI, in one word', () async {
+      // The suite itself runs under an agent or a build system: start clean.
+      const Map<String, String> none = <String, String>{
+        'AI_AGENT': '',
+        'CLAUDECODE': '',
+        'CLAUDE_CODE': '',
+        'CI': '',
+        'TF_BUILD': '',
+        'GITHUB_ACTIONS': '',
+      };
+      for (final (Map<String, String> env, String ending)
+          in <(Map<String, String>, String)>[
+        (<String, String>{'CLAUDECODE': '1'}, '; via claude-code)'),
+        (
+          <String, String>{'AI_AGENT': 'github-copilot-cli'},
+          '; via github-copilot-cli)'
+        ),
+        (<String, String>{'TF_BUILD': 'True'}, '; via azure-pipelines)'),
+        // An agent working inside a build is the agent.
+        (<String, String>{'CI': 'true', 'GEMINI_CLI': '1'}, '; via gemini)'),
+        // stdin and stdout are pipes here: nobody is typing.
+        (<String, String>{}, '; via script)'),
+      ]) {
+        backend.userAgents.clear();
+        expect((await fl(<String>['pull'], env: {...none, ...env})).code, 0);
+        expect(backend.userAgents, everyElement(endsWith(ending)),
+            reason: '$env');
+      }
+      backend.userAgents.clear();
+      await fl(<String>['pull'],
+          env: {...none, 'CLAUDECODE': '1', 'FL_NO_RUN_BY': '1'});
+      expect(backend.userAgents, everyElement(isNot(contains('via'))));
     });
 
     test('a newer version is announced on stderr and the build passes',
