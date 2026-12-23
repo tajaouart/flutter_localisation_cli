@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.30.1] - 2026-12-24
+### Fixed
+- `fl sync` with an `arb_dir` that names the clone of the ARB repository (`arbs`) where the
+  files sit in the flavor's folder (`arbs/Default`): the pull worked, then the generator was
+  handed the clone, found no ARB file and left `l10n.yaml` pointing at it. Every command now
+  reads such an `arb_dir` as the flavor's folder, so one `fl sync` pulls and regenerates.
+- A pull or sync no longer stops over a regional variant (`pt-BR`, `de-AT`) whose file holds
+  its language's text, which is what the ARB repository writes for a variant with no text of
+  its own. It was listed as a text "the service does not have".
+
+### Changed
+- `fl edit` of the source text says where its regional variants stand: which have the new
+  text too (`en-US, en-GB`) and which keep a wording of their own, now marked for review. The
+  service gives the new text to every variant that read as the old one, whoever wrote it.
+
 ## [1.30.0] - 2026-12-24
 ### Added
 - `fl` and `fl_mcp` tell the service, in one word, what started them: a coding agent

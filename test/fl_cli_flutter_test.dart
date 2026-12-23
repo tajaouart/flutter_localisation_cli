@@ -155,6 +155,21 @@ void main() {
       expect(r.err, contains('--no-codegen'));
     });
 
+    test(
+        'sync with an arb_dir naming the clone hands the generator the '
+        'flavor folder inside it', () async {
+      File(p.join(tmp.path, 'pubspec.yaml')).writeAsStringSync(pubspec);
+      File(p.join(tmp.path, 'arbs', 'Default', 'app_en.arb'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}');
+      writeConfig(<String, Object>{'arb_dir': 'arbs'});
+
+      final Run r = await fl(<String>['sync']);
+      expect(r.out, contains('Regenerating Dart from arbs/Default'));
+      expect(File(p.join(tmp.path, 'arbs', 'app_en.arb')).existsSync(), isFalse,
+          reason: 'the pull wrote where the files are');
+    });
+
     group('an app on plain gen-l10n', () {
       late String dartOnly;
 

@@ -2215,9 +2215,24 @@ class Operations {
           in (updated['warnings'] as List?) ?? const <Object?>[])
         '$w',
     ];
+    // en-US and en-GB after an edit of en, as the service left them.
+    final Object? variants = updated['variants'];
+    List<String> variantCodes(final String name) => <String>[
+          if (variants is Map)
+            for (final Object? c
+                in (variants[name] as List?) ?? const <Object?>[])
+              '$c',
+        ];
+    final List<String> followed = variantCodes('updated');
+    final List<String> kept = variantCodes('kept');
     return OpResult(
       settings?.ok ?? true,
       'Updated "$full" [$code].'
+      '${followed.isEmpty ? '' : ' ${followed.join(', ')} '
+          '${followed.length == 1 ? 'has' : 'have'} the new text too.'}'
+      '${kept.isEmpty ? '' : ' ${kept.join(', ')} '
+          '${kept.length == 1 ? 'keeps a text of its own, which is' : 'keep a text of their own, which are'} '
+          'now marked for review.'}'
       '${warnings.map((final String w) => '\n  ⚠ $w').join()}'
       '${outdated == 0 ? '' : ' $outdated translation(s) were written for the '
           'old text and are now marked for review: `fl retranslate --changed` '
@@ -2227,6 +2242,8 @@ class Operations {
         'key': full,
         'locale': code,
         if (outdated > 0) 'outdated': outdated,
+        if (followed.isNotEmpty) 'variants_updated': followed,
+        if (kept.isNotEmpty) 'variants_kept': kept,
         if (warnings.isNotEmpty) 'warnings': warnings,
         if (settings != null) ...settings.data,
       },

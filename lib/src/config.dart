@@ -270,7 +270,7 @@ class ProjectConfig {
       projectId: pid is int ? pid : null,
       project: rawProject is int ? null : text('project'),
       flavor: text('flavor'),
-      arbDir: relativeToConfig('arb_dir'),
+      arbDir: arbFolder(relativeToConfig('arb_dir'), text('flavor')),
       xcstringsDir: relativeToConfig('xcstrings_dir'),
       angularDir: relativeToConfig('angular_dir'),
       xcstringsCatalogs: catalogs,
@@ -280,6 +280,27 @@ class ProjectConfig {
       root: p.normalize(file.absolute.parent.path),
       tokenFile: text('token_file'),
     );
+  }
+
+  /// The folder holding the ARB files for an `arb_dir` of [dir].
+  ///
+  /// The service writes each flavor's files in a folder of its name, so a
+  /// clone of the ARB repository at `arbs` holds them in `arbs/Default`. A
+  /// config naming the clone itself pulled fine, then `fl sync` handed the
+  /// generator the wrong folder: it found no ARB file and had already
+  /// rewritten l10n.yaml to point there.
+  static String? arbFolder(final String? dir, final String? flavor) {
+    if (dir == null) return null;
+    bool holdsArbs(final String path) {
+      final Directory folder = Directory(path);
+      return folder.existsSync() &&
+          folder.listSync().any((final FileSystemEntity e) =>
+              e is File && p.extension(e.path) == '.arb');
+    }
+
+    if (holdsArbs(dir)) return dir;
+    final String inFlavor = p.join(dir, flavor ?? 'Default');
+    return holdsArbs(inFlavor) ? inFlavor : dir;
   }
 
   static File _findUpwards(final String from) {

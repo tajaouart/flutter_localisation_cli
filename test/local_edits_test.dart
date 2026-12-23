@@ -72,6 +72,33 @@ void main() {
       }
     });
 
+    test(
+        'a regional variant holding its language\'s text, as the ARB '
+        'repository writes it, is not', () {
+      arb('app_en.arb', <String, Object>{'car': 'Sedan', 'van': 'Van'});
+      arb('app_pt.arb', <String, Object>{'car': 'sedã', 'van': 'furgão'});
+      arb('app_pt_BR.arb', <String, Object>{'car': 'sedã', 'van': 'perua'});
+      final List<LocalEdit> edits = unsentEdits(
+        dir: dir,
+        files: const <String, String>{
+          'en': 'app_en.arb',
+          'pt': 'app_pt.arb',
+          'pt-BR': 'app_pt_BR.arb',
+        },
+        service: const <String, Map<String, String>>{
+          'en': <String, String>{'car': 'Sedan', 'van': 'Van'},
+          'pt': <String, String>{'car': 'sedã', 'van': 'furgão'},
+          'pt-BR': <String, String>{'car': 'Sedan', 'van': 'Van'},
+        },
+        baseCode: 'en',
+      );
+      expect(<String>[
+        for (final LocalEdit e in edits) '${e.file} ${e.key}'
+      ], <String>[
+        'app_pt_BR.arb van'
+      ], reason: 'a text of its own that the service lacks is still unsent');
+    });
+
     test('a text that differs from a translation of the service is not', () {
       // The committed file may simply be older than the service.
       arb('app_de.arb', <String, Object>{'add': 'Dose hinzufügen'});

@@ -210,6 +210,10 @@ are kept. Placeholder types always come from the base language, so a translated 
 `fl status` and `fl retranslate` treat a variant of the base language (`en-GB`, `en-US` for
 an `en` base) that reads the same as the base as finished, and never flag a value with no
 words in it (`{count}`). `fl retranslate --include-variants` sends the variant rows anyway.
+An edit of the base text reaches every such variant that read as the old text, and `fl edit`
+names them; a variant with a wording of its own keeps it and is marked for review. To reword
+several strings, import them in one ARB (`fl import reworded.arb --overwrite`) and run one
+`fl retranslate --changed`.
 
 ### Bulk rules — read before scripting this CLI
 
@@ -572,7 +576,8 @@ nullable-getter: false
 gives `{project, repository: {provider, url, needs_reauth}}`; it exits non-zero when no
 provider is linked. The repo holds one folder per flavor at its root, so when the last folder
 of `arb_dir` is a flavor name, `fl clone` clones into the folder above it (`arbs/` for
-`arbs/Default`); `fl clone <dir>` clones exactly where you say. It refuses to clobber a
+`arbs/Default`); `fl clone <dir>` clones exactly where you say. An `arb_dir` that names the
+clone (`arbs`) is read as the flavor's folder inside it. It refuses to clobber a
 non-empty directory: use `fl pull` to update an existing clone. When git is refused the https
 URL of a private repo on github.com, gitlab.com or bitbucket.org, `fl clone` retries the SSH
 form (`git@host:owner/repo.git`) and says which one worked. Preview either with `--dry-run`.

@@ -2910,7 +2910,10 @@ class SyncCommand extends Command<int> with _ApiCommand {
       target.client.close();
     }
 
-    final int gen = await _regenerateDart(cfg,
+    // Read again: a first pull clones the ARB repository, and only then can
+    // the folder of the flavor inside it be told from the clone itself.
+    final ProjectConfig pulledCfg = loadProject();
+    final int gen = await _regenerateDart(pulledCfg,
         skipHint: 'Re-run with --no-codegen to skip this step.');
     if (gen != 0) return gen;
     // A project that keeps its iOS permission alerts in translation keys has
@@ -2920,7 +2923,7 @@ class SyncCommand extends Command<int> with _ApiCommand {
       try {
         plan = planNativeSync(
           Directory(cfg.root ?? Directory.current.path),
-          arbDir: cfg.arbDir,
+          arbDir: pulledCfg.arbDir,
           permissionKeys: cfg.iosPermissionKeys,
         );
       } on StateError catch (e) {

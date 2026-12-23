@@ -97,6 +97,10 @@ String _project() => jsonEncode(<String, dynamic>{
       return http.Response(
           jsonEncode(<String, dynamic>{
             'status': 'success',
+            'variants': <String, List<String>>{
+              'updated': <String>['en-US', 'en-AU'],
+              'kept': <String>['en-GB'],
+            },
             'warnings': <String>[
               'No few form: pl uses it for some counts, which will show the '
                   'other form.',
@@ -172,5 +176,17 @@ void main() {
     expect(r.ok, isTrue, reason: r.message);
     expect(r.message, contains('No few form: pl uses it'));
     expect(r.data['warnings'], hasLength(1));
+  });
+
+  test('fl edit says where the variants of the source language stand',
+      () async {
+    final OpResult r = await _ops().ops.edit('greeting', 'fr', value: 'Salut');
+    expect(r.message, contains('en-US, en-AU have the new text too.'));
+    expect(
+        r.message,
+        contains('en-GB keeps a text of its own, which is now marked for '
+            'review.'));
+    expect(r.data['variants_updated'], <String>['en-US', 'en-AU']);
+    expect(r.data['variants_kept'], <String>['en-GB']);
   });
 }

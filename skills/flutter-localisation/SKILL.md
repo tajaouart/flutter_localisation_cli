@@ -76,6 +76,7 @@ Read strings with `context.tr.someKey`. `TranslationProvider` must sit below `Ma
 - [ ] One key: `fl add checkout_button --value "Buy now" -t` (MCP: `add_string` with `translate: true`). The `-t` AI-translates every other locale.
 - [ ] Many keys: write them to one ARB in the base language, with `@key` metadata for placeholders, then `fl import new_keys.arb -t`. Preview with `--dry-run`.
 - [ ] Fix one translation: `fl edit greeting --locale fr --value "Bonjour"`.
+- [ ] Reword source strings: `fl edit <key> --value "..."` for one, an ARB and `fl import reworded.arb --overwrite` for several, then one `fl retranslate --changed` for every language. The regional variants of the source language (`en-US`, `en-GB` for `en`) take the new text by themselves and `fl edit` says so: never write them one by one.
 - [ ] Fill missing translations: `fl translate <key> --missing`, or `fl retranslate` for every locale.
 - [ ] Bring the files in: `fl pull`, then regenerate, or `fl sync` to do both. `fl sync app_en.arb` imports, pulls and regenerates in one go.
 - [ ] Use the key in code: `context.tr.checkoutButton`.

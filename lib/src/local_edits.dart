@@ -237,7 +237,14 @@ List<LocalEdit> unsentEdits({
       }
       if (locale == baseCode || local.trim().isEmpty) continue;
       final bool serviceHasNone = theirs.trim().isEmpty || theirs == source;
-      if (serviceHasNone && local != source && local != localBase[key]) {
+      // A regional variant with no text of its own ships its language's: the
+      // ARB repository writes the pt text into app_pt_BR.arb.
+      final String? inherited =
+          service[locale.split(RegExp('[-_]')).first]?[key];
+      if (serviceHasNone &&
+          local != source &&
+          local != localBase[key] &&
+          local != inherited) {
         edits.add(LocalEdit(
           file: file,
           locale: locale,

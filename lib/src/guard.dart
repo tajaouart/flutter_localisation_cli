@@ -230,7 +230,9 @@ To add or change a user-facing string:
    - `fl add <key> --value "Hello" --translate`
    - `fl edit <key> --value "Hi" --locale en`
    - after rewording base strings, `fl retranslate --changed` brings the other
-     languages up to the new text.
+     languages up to the new text. Regional variants of the base language
+     (en-US, en-GB) take a new base text by themselves: never write them one
+     by one.
 2. Pull the regenerated ARBs into the repo: `fl pull`.
 3. Reference the key through the generated accessor in code.
 
