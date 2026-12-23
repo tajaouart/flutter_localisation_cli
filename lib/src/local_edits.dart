@@ -220,7 +220,12 @@ List<LocalEdit> unsentEdits({
       final String? source = serviceBase[key];
       if (source == null) continue;
       final String theirs = held[key] ?? '';
-      if (local == theirs) continue;
+      // A regional variant with no text of its own ships its language's: the
+      // ARB repository writes the pt text into app_pt_BR.arb, and a later
+      // `git pull` of that repository brings a newer one.
+      final String? inherited =
+          service[locale.split(RegExp('[-_]')).first]?[key];
+      if (local == theirs || local == inherited) continue;
       final String? stamp = state?.stamp(file, key);
       if (stamp != null) {
         // Untouched since the last sync: the service's text is the newer one.
@@ -237,14 +242,7 @@ List<LocalEdit> unsentEdits({
       }
       if (locale == baseCode || local.trim().isEmpty) continue;
       final bool serviceHasNone = theirs.trim().isEmpty || theirs == source;
-      // A regional variant with no text of its own ships its language's: the
-      // ARB repository writes the pt text into app_pt_BR.arb.
-      final String? inherited =
-          service[locale.split(RegExp('[-_]')).first]?[key];
-      if (serviceHasNone &&
-          local != source &&
-          local != localBase[key] &&
-          local != inherited) {
+      if (serviceHasNone && local != source && local != localBase[key]) {
         edits.add(LocalEdit(
           file: file,
           locale: locale,

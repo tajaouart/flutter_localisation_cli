@@ -97,6 +97,29 @@ void main() {
       ], <String>[
         'app_pt_BR.arb van'
       ], reason: 'a text of its own that the service lacks is still unsent');
+
+      // The same once a sync is on record and the repository was pulled by
+      // hand after the language's text changed.
+      PulledState.record(dir);
+      arb('app_pt_BR.arb',
+          <String, Object>{'car': 'sedan novo', 'van': 'perua'});
+      expect(
+          unsentEdits(
+            dir: dir,
+            files: const <String, String>{
+              'en': 'app_en.arb',
+              'pt': 'app_pt.arb',
+              'pt-BR': 'app_pt_BR.arb',
+            },
+            service: const <String, Map<String, String>>{
+              'en': <String, String>{'car': 'Sedan', 'van': 'Van'},
+              'pt': <String, String>{'car': 'sedan novo', 'van': 'furgão'},
+              'pt-BR': <String, String>{'car': 'Sedan', 'van': 'Van'},
+            },
+            baseCode: 'en',
+            state: PulledState.read(dir),
+          ),
+          isEmpty);
     });
 
     test('a text that differs from a translation of the service is not', () {

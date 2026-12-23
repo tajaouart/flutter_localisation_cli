@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.30.2] - 2026-12-24
+### Fixed
+- The regional variant holding its language's text is also left alone once a sync is on
+  record: after the language was retranslated and the ARB repository pulled by hand, the next
+  `fl sync` listed the variant's new text as "changed here since the last sync".
+
 ## [1.30.1] - 2026-12-24
 ### Fixed
 - `fl sync` with an `arb_dir` that names the clone of the ARB repository (`arbs`) where the
