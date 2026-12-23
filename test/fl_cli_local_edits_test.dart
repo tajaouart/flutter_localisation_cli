@@ -35,6 +35,8 @@ void main() {
         'CI': buildAgent ? 'true' : '',
         'TF_BUILD': '',
       },
+      stdoutEncoding: utf8,
+      stderrEncoding: utf8,
     );
     // Windows ends the lines of a child process with \r\n.
     String text(final Object? raw) => (raw as String).replaceAll('\r\n', '\n');
