@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.29.1] - 2026-12-23
+### Added
+- MCP `import_arb` takes `confirm_language`, the answer to the service refusing a source file
+  that reads as another language.
+- The guidance `fl guard` writes for coding agents says what a refused pull or import means:
+  adopt the unsent texts, never discard them or confirm a language without the maintainer.
+  Run `fl guard` again to refresh it.
+
 ## [1.29.0] - 2026-12-23
 ### Added
 - **A sync no longer drops texts the service never received.** `fl pull`, `fl sync` and

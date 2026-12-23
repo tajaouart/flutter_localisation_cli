@@ -835,6 +835,14 @@ List<Map<String, dynamic>> _toolDefinitions() => <Map<String, dynamic>>[
               'description': 'Overwrite values of keys that already exist.',
               'default': false,
             },
+            'confirm_language': <String, dynamic>{
+              'type': 'boolean',
+              'description':
+                  'The service refuses a file sent as the source language '
+                      'when it reads as another language. Set this only after '
+                      'the user confirms the file really is in `language`.',
+              'default': false,
+            },
             'translate': <String, dynamic>{
               'type': 'boolean',
               'description': 'Create the keys AND translate them into every other '
@@ -1665,6 +1673,7 @@ Future<void> _callTool(
             content,
             languageCode: a['language'] as String?,
             overwrite: (a['overwrite'] ?? false) as bool,
+            confirmLanguage: (a['confirm_language'] ?? false) as bool,
             translate: (a['translate'] ?? false) as bool,
             dryRun: !apply,
             prune: (a['prune'] ?? false) as bool,

@@ -251,6 +251,12 @@ A 429 or a refusal is never a signal to sleep and retry: backing off runs the
 same wrong algorithm slower. Switch to the bulk call. If a request times out, do
 not shrink the batch — the client halves and retries on its own.
 
+If `fl pull` or `fl sync` refuses because an ARB holds keys or texts the service
+does not have, that is work somebody has not sent yet: run `fl pull --adopt`.
+Never pass `--discard-local` unless the maintainer says to drop it. If `fl import`
+is refused because the file reads as another language, the `--language` is wrong;
+pass `--confirm-language` only when the maintainer confirms the language.
+
 If the SaaS project is not connected to this git repo, `fl pull` (or the dashboard
 Export) is how the ARBs land here — ask the maintainer to connect the repo in the
 dashboard so it syncs automatically. Do not fabricate the ARB by hand instead.

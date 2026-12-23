@@ -249,6 +249,117 @@ void main() {
         reason: 'the service copy wins after the import');
   });
 
+  group('on a Flutter project', () {
+    const String key = 'running %lld';
+    const String german = 'Reinigung, noch {arg1} s';
+    late List<String> languages;
+    late Map<String, Map<String, dynamic>> targets;
+    late File germanFile;
+
+    setUp(() {
+      languages = backend.languages;
+      targets = backend.targets;
+      backend.platforms = <String>['flutter'];
+      backend.languages = <String>['en', 'de'];
+      backend.targets = <String, Map<String, dynamic>>{
+        'de': <String, dynamic>{'value': ''},
+      };
+      final Directory l10n = Directory(p.join(tmp.path, 'lib', 'l10n'))
+        ..createSync(recursive: true);
+      File(p.join(l10n.path, 'app_en.arb')).writeAsStringSync(jsonEncode(
+          <String, String>{'@@locale': 'en', key: 'Cleaning, {arg1} s left'}));
+      germanFile = File(p.join(l10n.path, 'app_de.arb'))
+        ..writeAsStringSync(
+            jsonEncode(<String, String>{'@@locale': 'de', key: german}));
+    });
+    tearDown(() {
+      backend.languages = languages;
+      backend.targets = targets;
+      backend.importWarnings = <Map<String, Object>>[];
+      backend.refusedSourceLanguage = null;
+      Directory(p.join(tmp.path, 'lib')).deleteSync(recursive: true);
+    });
+
+    test(
+        'pull_arbs refuses to replace a translation the service never '
+        'received, then imports it on request', () async {
+      final Map<String, dynamic> refused =
+          await mcp.call('pull_arbs', <String, dynamic>{'apply': true});
+      expect(refused['ok'], isFalse);
+      expect(refused['local_only_texts'], <Map<String, dynamic>>[
+        <String, dynamic>{
+          'file': 'app_de.arb',
+          'key': key,
+          'local': german,
+          'service': '',
+        },
+      ]);
+      expect(refused['message'], contains('adopt=true'));
+      expect(backend.imports, isEmpty);
+      expect(germanFile.readAsStringSync(), contains(german),
+          reason: 'nothing was written');
+
+      final Map<String, dynamic> adopted = await mcp
+          .call('pull_arbs', <String, dynamic>{'apply': true, 'adopt': true});
+      expect(adopted['ok'], isTrue, reason: adopted.toString());
+      expect(backend.imports.single.language, 'de');
+      expect(backend.imports.single.overwrite, isTrue);
+      expect(backend.imports.single.file[key], german);
+    });
+
+    test('pull_arbs with discard_local takes the service copy', () async {
+      final Map<String, dynamic> pulled = await mcp.call(
+          'pull_arbs', <String, dynamic>{'apply': true, 'discard_local': true});
+      expect(pulled['ok'], isTrue, reason: pulled.toString());
+      expect(backend.imports, isEmpty);
+      expect(germanFile.readAsStringSync(), isNot(contains(german)));
+    });
+
+    test('import_arb passes the refusal on, and confirm_language answers it',
+        () async {
+      backend.refusedSourceLanguage =
+          'This file reads as German, not English. Nothing was imported.';
+      final Map<String, dynamic> refused =
+          await mcp.call('import_arb', <String, dynamic>{
+        'path': germanFile.path,
+        'language': 'en',
+        'apply': true,
+      });
+      expect(refused['ok'], isFalse);
+      expect(refused.toString(), contains('This file reads as German'));
+      expect(backend.imports, isEmpty);
+
+      final Map<String, dynamic> confirmed =
+          await mcp.call('import_arb', <String, dynamic>{
+        'path': germanFile.path,
+        'language': 'en',
+        'apply': true,
+        'confirm_language': true,
+      });
+      expect(confirmed['ok'], isTrue, reason: confirmed.toString());
+      expect(backend.imports.last.languageConfirmed, isTrue);
+    });
+
+    test('import_arb carries what the service says about the language',
+        () async {
+      backend.importWarnings = <Map<String, Object>>[
+        <String, Object>{
+          'code': 'source_in_other_language',
+          'language': 'de',
+          'source': 'en',
+          'count': 1,
+          'keys': <String>[key],
+        },
+      ];
+      final Map<String, dynamic> imported = await mcp.call('import_arb',
+          <String, dynamic>{'path': germanFile.path, 'apply': true});
+      expect(imported['ok'], isTrue, reason: imported.toString());
+      expect(imported.toString(), contains('read as "de"'));
+      expect((imported['source_in_other_language'] as List<dynamic>).single,
+          containsPair('keys', <String>[key]));
+    });
+  });
+
   test(
       'import_arb with a catalog path previews without a language and applies without one',
       () async {

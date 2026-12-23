@@ -204,6 +204,10 @@ class FakeBackend {
   /// What an import reports it left out, as the service words it.
   List<String> importProblems = <String>[];
 
+  /// When set, an import that does not confirm its language is refused with
+  /// this text.
+  String? refusedSourceLanguage;
+
   /// The `warnings` an import answers with.
   List<Map<String, Object>> importWarnings = <Map<String, Object>>[];
 
@@ -640,6 +644,17 @@ class FakeBackend {
           'error': "auto_translate requires the 'translate' scope; this "
               "token only has 'strings:write'. Import without it, then "
               'translate with a token that has the scope.',
+        }));
+        await res.close();
+        return;
+      }
+      // The service reads a source file's language and refuses the wrong one
+      // unless the client says the language is right.
+      if (refusedSourceLanguage != null && !received.languageConfirmed) {
+        res.statusCode = HttpStatus.conflict;
+        res.write(jsonEncode(<String, String>{
+          'code': 'language_mismatch',
+          'error': refusedSourceLanguage!,
         }));
         await res.close();
         return;
