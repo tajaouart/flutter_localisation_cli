@@ -36,7 +36,9 @@ void main() {
         'TF_BUILD': '',
       },
     );
-    return (code: r.exitCode, out: r.stdout as String, err: r.stderr as String);
+    // Windows ends the lines of a child process with \r\n.
+    String text(final Object? raw) => (raw as String).replaceAll('\r\n', '\n');
+    return (code: r.exitCode, out: text(r.stdout), err: text(r.stderr));
   }
 
   String germanText() =>
