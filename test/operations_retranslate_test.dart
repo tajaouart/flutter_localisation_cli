@@ -315,6 +315,46 @@ void main() {
     expect(r.message, contains('1 unchanged'));
   });
 
+  test('a variant of the base that reads like it is translated, not unchanged',
+      () async {
+    final String before = _project(
+      base: <String>['Photos'],
+      locales: <String, List<Row>>{
+        'en-GB': <Row>[v('Images', outdated: true)],
+        'fr': <Row>[v('Images', outdated: true)],
+      },
+    );
+    final String after = _project(
+      base: <String>['Photos'],
+      locales: <String, List<Row>>{
+        'en-GB': <Row>[v('Photos')],
+        'fr': <Row>[v('Photos')],
+      },
+    );
+    ({List<List<int>> batches, List<List<int>> checked, MockClient client}) m =
+        _mock(before: before, after: after);
+
+    OpResult r = await _ops(m.client).retranslate(changed: true);
+
+    expect(r.data['translated'], 1);
+    expect(
+      (r.data['unchanged'] as List<dynamic>).single,
+      containsPair('locale', 'fr'),
+    );
+
+    // Asked for by name or with --include-variants, it is listed as before.
+    m = _mock(before: before, after: after);
+    r = await _ops(m.client).retranslate(changed: true, includeVariants: true);
+    expect(r.data['unchanged'], hasLength(2));
+    m = _mock(before: before, after: after);
+    r = await _ops(m.client)
+        .retranslate(changed: true, locales: <String>['en-GB']);
+    expect(
+      (r.data['unchanged'] as List<dynamic>).single,
+      containsPair('locale', 'en-GB'),
+    );
+  });
+
   test('--accept-unchanged marks the identical rows checked', () async {
     // The loop-breaker: without this, a correctly-identical row is selected,
     // re-translated and re-reported on every single run, for ever.

@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.30.3] - 2026-12-24
+### Changed
+- `fl show`, `fl edit` and `fl translate <key>` read only the key they work on. On a project of
+  63 languages and 1,660 keys each of them downloaded 77 MB first (8 seconds or more); the read
+  of one key takes a fraction of a second. A stem or a misspelt key still gets the whole project,
+  so the lookup and its "did you mean" are unchanged.
+
+### Fixed
+- `fl edit` of a plural's forms on the source language says how many translations were written
+  for the old text, as it did for a plain value.
+- `fl retranslate` no longer lists en-GB, en-US and the like under "came back identical to the
+  source" when they read like the source language: that is what they are meant to do. With
+  `--include-variants` or `--locale en-GB` they are listed as before.
+
 ## [1.30.2] - 2026-12-24
 ### Fixed
 - The regional variant holding its language's text is also left alone once a sync is on

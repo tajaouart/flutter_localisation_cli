@@ -818,20 +818,41 @@ class ManagementClient {
   /// as it is now.
   final bool reuseProjectReads;
   static const Duration projectReuse = Duration(seconds: 5);
-  ({int id, DateTime at, http.Response res})? _lastProject;
+  ({String path, DateTime at, http.Response res})? _lastProject;
 
-  /// GET the full project (structure + translation ids).
-  Future<ProjectData> getProject(final int projectId) async {
-    final ({int id, DateTime at, http.Response res})? last = _lastProject;
+  /// The project. With [keys], only the rows of those keys come back, which
+  /// is what a command on one key needs of a project of 100,000 rows. A key
+  /// some flavor does not hold under that exact name (a stem, a typo) gets
+  /// the whole project, so the lookup and its "did you mean" work as before.
+  Future<ProjectData> getProject(final int projectId,
+      {final List<String>? keys}) async {
+    if (keys != null && keys.isNotEmpty) {
+      final String query = keys
+          .map((final String k) => 'key=${Uri.encodeQueryComponent(k)}')
+          .join('&');
+      final ProjectData some =
+          await _readProject('/api/projects/$projectId/?$query');
+      final bool held = some.flavors.every((final FlavorData f) =>
+          f.languages.isEmpty ||
+          keys.every((final String k) => f.languages.any(
+              (final LanguageData l) => l.translations
+                  .any((final TranslationEntry t) => t.key == k))));
+      if (held) return some;
+    }
+    return _readProject('/api/projects/$projectId/');
+  }
+
+  Future<ProjectData> _readProject(final String path) async {
+    final ({String path, DateTime at, http.Response res})? last = _lastProject;
     final http.Response res;
     if (reuseProjectReads &&
         last != null &&
-        last.id == projectId &&
+        last.path == path &&
         DateTime.now().difference(last.at) < projectReuse) {
       res = last.res;
     } else {
-      res = await _send('GET', '/api/projects/$projectId/');
-      _lastProject = (id: projectId, at: DateTime.now(), res: res);
+      res = await _send('GET', path);
+      _lastProject = (path: path, at: DateTime.now(), res: res);
     }
     final ProjectData project = ProjectData.fromJson(_json(res));
     final narrow = repoPlatforms;

@@ -210,6 +210,7 @@ class Operations {
     final List<int> ids, {
     final int chunkSize = _defaultChunkSize,
     final String? target,
+    final List<String>? keys,
   }) async {
     final Map<int, String> backendErrors = <int, String>{};
     final List<String> unattributed = <String>[];
@@ -222,7 +223,7 @@ class Operations {
           target: target));
     }
     final VerifyOutcome out = target == null
-        ? await _verify(ids, backendErrors)
+        ? await _verify(ids, backendErrors, keys: keys)
         : await _verifyTarget(ids, target, backendErrors);
     return _withUnattributed(out, unattributed);
   }
@@ -357,9 +358,10 @@ class Operations {
   /// instead of once per chunk.
   Future<VerifyOutcome> _verify(
     final List<int> ids,
-    final Map<int, String> backendErrors,
-  ) async {
-    final ProjectData after = await client.getProject(projectId);
+    final Map<int, String> backendErrors, {
+    final List<String>? keys,
+  }) async {
+    final ProjectData after = await client.getProject(projectId, keys: keys);
     final FlavorData fl = after.flavor(flavor);
     final String? baseCode = after.baseLanguage(flavor)?.code;
     final Map<String, String> baseByKey = <String, String>{
@@ -453,6 +455,25 @@ class Operations {
               'value': t.value,
             },
     ];
+  }
+
+  /// en-GB of an en string is meant to read the same; listing it as
+  /// "identical to the source" told the caller something was wrong.
+  static VerifyOutcome _variantsRead(
+      final VerifyOutcome raw, final String? baseCode,
+      {final List<String>? asked}) {
+    bool isVariant(final ({int id, String key, String locale}) u) =>
+        baseCode != null &&
+        isVariantOf(u.locale, baseCode) &&
+        !(asked?.contains(u.locale) ?? false);
+    return (
+      translated: raw.translated + raw.unchanged.where(isVariant).length,
+      failed: raw.failed,
+      unchanged: <({int id, String key, String locale})>[
+        for (final ({int id, String key, String locale}) u in raw.unchanged)
+          if (!isVariant(u)) u,
+      ],
+    );
   }
 
   /// Whether a per-row backend error is the "came back the same" class.
@@ -2084,7 +2105,8 @@ class Operations {
       }
     }
 
-    final ProjectData project = await client.getProject(projectId);
+    final ProjectData project =
+        await client.getProject(projectId, keys: <String>[key]);
     if (target != null) project.requirePlatformText('a platform text');
     if (keySettings) {
       project.requirePlatformText("a key's platforms or max length");
@@ -2133,11 +2155,11 @@ class Operations {
     // Translations written for the base text this edit replaces. An unwritten
     // seed (still the old base text) is not one: the service gives it the new
     // text.
-    final int outdated = value == null ||
+    int writtenForOldText(final String? newText) => newText == null ||
             base == null ||
             base.id != id ||
             base.value.trim().isEmpty ||
-            base.value.trim() == value.trim()
+            base.value.trim() == newText.trim()
         ? 0
         : project
             .flavor(flavor)
@@ -2215,6 +2237,10 @@ class Operations {
           in (updated['warnings'] as List?) ?? const <Object?>[])
         '$w',
     ];
+    // New plural forms have no text until the service has put them together.
+    final Object? saved = updated['translation'];
+    final int outdated = writtenForOldText(
+        value ?? (saved is Map ? saved['value'] as String? : null));
     // en-US and en-GB after an edit of en, as the service left them.
     final Object? variants = updated['variants'];
     List<String> variantCodes(final String name) => <String>[
@@ -2378,7 +2404,8 @@ class Operations {
   /// Every locale's text of one key, with its target texts, platforms and
   /// max lengths. Reads only.
   Future<OpResult> show(final String key) async {
-    final ProjectData project = await client.getProject(projectId);
+    final ProjectData project =
+        await client.getProject(projectId, keys: <String>[key]);
     final String full = project.canonicalKey(key, flavorName: flavor);
     final FlavorData f = project.flavor(flavor);
     final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
@@ -2474,7 +2501,8 @@ class Operations {
     final bool dryRun = false,
   }) async {
     if (target != null) requireTextTarget(target);
-    final ProjectData project = await client.getProject(projectId);
+    final ProjectData project =
+        await client.getProject(projectId, keys: <String>[key]);
     if (target != null) {
       project.requirePlatformText('--target');
       return _translateTarget(project, key, target,
@@ -2525,22 +2553,9 @@ class Operations {
       return OpResult(
           true, 'DRY RUN: would translate ${ids.length} locale(s) for "$key".');
     }
-    final VerifyOutcome raw = await _translateAndVerify(ids);
-    // en-GB of an en string is meant to read the same; listing it as
-    // "identical to the source" told the caller something was wrong.
-    final List<({int id, String key, String locale})> variants =
-        <({int id, String key, String locale})>[
-      for (final ({int id, String key, String locale}) u in raw.unchanged)
-        if (baseCode != null && isVariantOf(u.locale, baseCode)) u,
-    ];
-    final VerifyOutcome result = (
-      translated: raw.translated + variants.length,
-      failed: raw.failed,
-      unchanged: <({int id, String key, String locale})>[
-        for (final ({int id, String key, String locale}) u in raw.unchanged)
-          if (!variants.contains(u)) u,
-      ],
-    );
+    final VerifyOutcome raw = await _translateAndVerify(ids,
+        keys: <String>[project.matchKey(key, flavorName: flavor) ?? key]);
+    final VerifyOutcome result = _variantsRead(raw, baseCode);
     return OpResult(
       result.failed.isEmpty,
       'Translated ${result.translated}/${ids.length} locale(s) for "$key"'
@@ -2894,11 +2909,15 @@ class Operations {
           .addAll(await _batchAdaptive(chunk, backendErrors, target: target));
     }
 
-    final VerifyOutcome result = _withUnattributed(
-        target == null
-            ? await _verify(ids, backendErrors)
-            : await _verifyTarget(ids, target, backendErrors),
-        unattributed);
+    final VerifyOutcome result = _variantsRead(
+        _withUnattributed(
+            target == null
+                ? await _verify(ids, backendErrors)
+                : await _verifyTarget(ids, target, backendErrors),
+            unattributed),
+        // Variants the caller asked to work on are theirs to accept.
+        includeVariants ? null : baseCode,
+        asked: locales);
 
     final List<Map<String, String>> written = target == null
         ? await _written(ids, result)

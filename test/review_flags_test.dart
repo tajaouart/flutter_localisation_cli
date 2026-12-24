@@ -97,6 +97,9 @@ String _project() => jsonEncode(<String, dynamic>{
       return http.Response(
           jsonEncode(<String, dynamic>{
             'status': 'success',
+            'translation': <String, dynamic>{
+              'value': '{n, plural, one{{n} hello} other{{n} hellos}}',
+            },
             'variants': <String, List<String>>{
               'updated': <String>['en-US', 'en-AU'],
               'kept': <String>['en-GB'],
@@ -188,5 +191,13 @@ void main() {
             'review.'));
     expect(r.data['variants_updated'], <String>['en-US', 'en-AU']);
     expect(r.data['variants_kept'], <String>['en-GB']);
+  });
+
+  test('fl edit counts the translations of reworded plural forms', () async {
+    final OpResult r = await _ops().ops.edit('greeting', null,
+        singularCase: '{n} hello', pluralCase: '{n} hellos', pluralParam: 'n');
+    expect(r.ok, isTrue, reason: r.message);
+    expect(r.data['outdated'], 2);
+    expect(r.message, contains('`fl retranslate --changed` redoes them.'));
   });
 }
