@@ -3624,6 +3624,8 @@ extension ArbExport on Operations {
         t.key.isNotEmpty && !notFlutter.contains(t.key);
 
     final List<Map<String, dynamic>> written = <Map<String, dynamic>>[];
+    final List<({String file, String tag, Map<String, dynamic> body})> files =
+        <({String file, String tag, Map<String, dynamic> body})>[];
     for (final LanguageData lang in project.shipped(f)) {
       // Underscores, in BOTH the file name and `@@locale`. gen_l10n compares
       // the two and aborts the whole build if they disagree ("the locale
@@ -3649,22 +3651,31 @@ extension ArbExport on Operations {
         if (meta.isNotEmpty) body['@${t.key}'] = meta;
       }
       final String file = 'app_$tag.arb';
-      final Map<String, dynamic> arb = <String, dynamic>{
-        '@@locale': tag,
-        '@@last_modified': _stampFor(File('$dir/$file'), tag, body),
-        ...body,
-      };
+      files.add((file: file, tag: tag, body: body));
       written.add(<String, dynamic>{
         'file': file,
         'locale': lang.code,
         'keys': lang.translations.where(exported).length,
         'base': lang.isBase,
       });
-      if (dryRun) continue;
-      final File out = File('$dir/$file');
-      out.parent.createSync(recursive: true);
-      out.writeAsStringSync(
-          '${const JsonEncoder.withIndent('  ').convert(arb)}\n');
+    }
+    final String stamp = _oneStamp(<String?>[
+      for (final ({String file, String tag, Map<String, dynamic> body}) a
+          in files)
+        _keptStamp(File('$dir/${a.file}'), a.tag, a.body),
+    ]);
+    if (!dryRun) {
+      for (final ({String file, String tag, Map<String, dynamic> body}) a
+          in files) {
+        final File out = File('$dir/${a.file}');
+        out.parent.createSync(recursive: true);
+        out.writeAsStringSync(
+            '${const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
+              '@@locale': a.tag,
+              '@@last_modified': stamp,
+              ...a.body,
+            })}\n');
+      }
     }
 
     // What the files hold now is what the service holds: the next pull tells
@@ -3979,26 +3990,39 @@ extension ArbExport on Operations {
   static String _shown(final String file) =>
       path.isWithin(Directory.current.path, file) ? path.relative(file) : file;
 
-  /// The `@@last_modified` value to write for one locale.
+  /// The `@@last_modified` every file of the folder gets: the one they all
+  /// carry when none of them changes ([kept] holds each file's, null for a
+  /// file that changes), so re-running an export is a no-op in git.
+  /// Otherwise now, for all of them, in the shape Python's
+  /// `datetime.isoformat()` produces on the backend, because the two writers
+  /// have to agree down to the byte.
   ///
-  /// Reuses the stamp already on disk when the rest of the file is unchanged,
-  /// so re-running an export is a no-op in git. Otherwise: now, in the shape
-  /// Python's `datetime.isoformat()` produces on the backend, because the two
-  /// writers have to agree down to the byte.
-  String _stampFor(
+  /// All of them, because the app's generated code embeds the time of
+  /// whichever ARB the folder lists first, and an installed app drops its
+  /// cached live updates when that time is newer than the cache. A file left
+  /// on an older time while another changed could be the one listed first:
+  /// the update would keep showing live text older than what it shipped with.
+  String _oneStamp(final List<String?> kept) {
+    if (kept.isNotEmpty && !kept.contains(null) && kept.toSet().length == 1) {
+      return kept.first!;
+    }
+    return '${DateTime.now().toUtc().toIso8601String().replaceFirst('Z', '')}'
+        '+00:00';
+  }
+
+  /// The `@@last_modified` of [existing] when it already holds [body], else
+  /// null.
+  String? _keptStamp(
     final File existing,
     final String tag,
     final Map<String, dynamic> body,
   ) {
-    final String now =
-        '${DateTime.now().toUtc().toIso8601String().replaceFirst('Z', '')}'
-        '+00:00';
-    if (!existing.existsSync()) return now;
+    if (!existing.existsSync()) return null;
     try {
       final Object? decoded = jsonDecode(existing.readAsStringSync());
-      if (decoded is! Map<String, dynamic>) return now;
+      if (decoded is! Map<String, dynamic>) return null;
       final Object? stamp = decoded['@@last_modified'];
-      if (stamp is! String || stamp.isEmpty) return now;
+      if (stamp is! String || stamp.isEmpty) return null;
       final Map<String, dynamic> onDisk = <String, dynamic>{...decoded}
         ..remove('@@locale')
         ..remove('@@last_modified');
@@ -4010,7 +4034,7 @@ extension ArbExport on Operations {
     } catch (_) {
       // An unparseable file is one we are about to replace anyway.
     }
-    return now;
+    return null;
   }
 }
 

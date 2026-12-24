@@ -22,6 +22,7 @@
 /// Run: `dart run flutter_localisation:fl_mcp`
 library;
 
+import 'package:flutter_localisation_cli/src/answer_size.dart';
 import 'package:flutter_localisation_cli/src/run_by.dart';
 import 'package:flutter_localisation_cli/src/self_update.dart';
 import 'package:flutter_localisation_cli/src/local_edits.dart';
@@ -1735,7 +1736,7 @@ void _toolResult(
       <String, dynamic>{
         'type': 'text',
         'text': const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
-          ...data,
+          ...fitAnswer(data),
           if (repoNotices.isNotEmpty)
             'repository_notice': repoNotices.join('\n'),
           if (announce)

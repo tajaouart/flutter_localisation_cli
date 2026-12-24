@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.30.4] - 2026-12-24
+### Fixed
+- `fl pull --no-git` and `fl export` give every ARB file the same `@@last_modified` again as
+  soon as one of them changes. Each file used to keep its own, and the app embeds the time of
+  whichever file its folder lists first: an app update could keep showing a cached live update
+  older than the strings it shipped with. Files left on different times are put on one by the
+  next pull. Nothing is rewritten while nothing changed.
+- The MCP server never sends an answer too long for an agent to read. A dry run of `retranslate`
+  on a project of 63 languages listed 2,600 planned rows in 340,000 characters, and an import
+  listed 1,650 keys the file lacks: the agent got "result exceeds maximum allowed tokens" and
+  no answer. The longest lists are cut to fit, the counts stay whole, and the answer says what
+  was left out.
+
 ## [1.30.3] - 2026-12-24
 ### Changed
 - `fl show`, `fl edit` and `fl translate <key>` read only the key they work on. On a project of

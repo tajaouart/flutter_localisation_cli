@@ -212,6 +212,38 @@ void main() {
     expect(after['@@last_modified'], isNot(before['@@last_modified']));
   });
 
+  // The app embeds the stamp of whichever ARB its folder lists first, and
+  // drops cached live updates older than it. With one stamp per file, a file
+  // nothing changed in could be that first one: an app update then kept
+  // showing live text older than the strings it shipped with.
+  String stampOf(final String name) =>
+      (jsonDecode(File('${tmp.path}/$name').readAsStringSync())
+          as Map<String, dynamic>)['@@last_modified'] as String;
+
+  test('one changed file gives every file the new stamp', () async {
+    await _ops().exportArbs(tmp.path);
+    final String before = stampOf('app_zh_Hant.arb');
+    final File en = File('${tmp.path}/app_en_US.arb');
+    en.writeAsStringSync(jsonEncode(<String, dynamic>{
+      ...jsonDecode(en.readAsStringSync()) as Map<String, dynamic>,
+      'hello': 'Stale value',
+    }));
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    await _ops().exportArbs(tmp.path);
+    expect(stampOf('app_zh_Hant.arb'), isNot(before));
+    expect(stampOf('app_zh_Hant.arb'), stampOf('app_en_US.arb'));
+  });
+
+  test('files left on different stamps are put on one', () async {
+    await _ops().exportArbs(tmp.path);
+    final File zh = File('${tmp.path}/app_zh_Hant.arb');
+    zh.writeAsStringSync(zh.readAsStringSync().replaceFirst(
+        stampOf('app_zh_Hant.arb'), '2020-01-01T00:00:00.000000+00:00'));
+    await _ops().exportArbs(tmp.path);
+    expect(stampOf('app_zh_Hant.arb'), isNot(startsWith('2020')));
+    expect(stampOf('app_zh_Hant.arb'), stampOf('app_en_US.arb'));
+  });
+
   test('a dry run reports the plan and writes nothing', () async {
     final OpResult r = await _ops().exportArbs(tmp.path, dryRun: true);
     expect(r.ok, isTrue);
