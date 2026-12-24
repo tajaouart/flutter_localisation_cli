@@ -16,6 +16,7 @@ Map<String, dynamic> _row(
   final String key,
   final String value, {
   final bool checked = false,
+  final bool ai = false,
   final Map<String, dynamic> placeholders = const <String, dynamic>{},
 }) =>
     <String, dynamic>{
@@ -23,6 +24,7 @@ Map<String, dynamic> _row(
       'key': key,
       'value': value,
       'is_checked': checked,
+      'is_ai_translated': ai,
       'placeholders': placeholders,
     };
 
@@ -239,6 +241,23 @@ void main() {
       expect(fr['untranslated'], 1);
       expect(fr['translated'], 1);
       expect(fr.containsKey('variant_of'), isFalse);
+    });
+
+    test('a word the translator kept as it is counts as translated', () async {
+      final List<Map<String, dynamic>> locales = <Map<String, dynamic>>[
+        _lang('fr', <Map<String, dynamic>>[
+          _row(20, 'save', 'Save', ai: true),
+          _row(21, 'count', '{count}'),
+        ]),
+      ];
+
+      final Map<String, dynamic> fr =
+          _statusRow(await _ops(locales).status(), 'fr');
+      expect(fr['untranslated'], 0);
+      expect(fr['translated'], 2);
+
+      final OpResult again = await _ops(locales).retranslate(dryRun: true);
+      expect(again.data['per_locale'], isNot(contains('fr')));
     });
 
     test('an empty row in a variant is still missing', () async {

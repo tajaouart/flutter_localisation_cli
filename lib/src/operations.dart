@@ -1161,6 +1161,7 @@ class Operations {
         final bool untranslated = t.isEmpty ||
             (base != null &&
                 base.trim().isNotEmpty &&
+                !t.isAiTranslated &&
                 t.value.trim() == base.trim());
         if (untranslated) targets.add(t.id);
       }
@@ -2846,6 +2847,7 @@ class Operations {
         final bool needsWork = t.value.trim().isEmpty ||
             (t.value.trim() == base.trim() &&
                 !t.isChecked &&
+                !t.isAiTranslated &&
                 !identicalIsFine &&
                 hasTranslatableText(base));
         if (!needsWork && t.isOutdated) outdated++;
@@ -3400,6 +3402,8 @@ class Operations {
           l.translations.where((final TranslationEntry t) => !t.isEmpty).length;
       // Rows a reviewer has marked checked are counted as translated even when
       // they equal the source: that is how a deliberate match is recorded.
+      // So are rows the translator wrote: it keeps "Fitness" in French on
+      // purpose, and counting those sent them back to it on every run.
       // A variant of the base language (`en-GB` for `en`) that reads the same
       // is finished, and so is a value with no words in it (`{count}`):
       // flagging either sends the caller to `fl retranslate` for nothing.
@@ -3413,6 +3417,7 @@ class Operations {
                   base.trim().isNotEmpty &&
                   t.value.trim() == base.trim() &&
                   !t.isChecked &&
+                  !t.isAiTranslated &&
                   hasTranslatableText(base);
             }).length;
       final int translated = l.isBase ? total : filled - sameAsBase;

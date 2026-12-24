@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.30.6] - 2026-12-24
+### Fixed
+- `fl status` and `fl retranslate` no longer count a word the translator kept as it is ("Fitness",
+  "Coach" in French) as not translated yet. Those rows were sent again on every run and came back
+  the same.
+
 ## [1.30.5] - 2026-12-24
 ### Fixed
 - `fl import` of a file over 1 MB no longer fails with "Request Entity Too Large": a String
