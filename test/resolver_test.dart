@@ -168,5 +168,28 @@ void main() {
     expect(r.status, 'partial');
     expect(r.successCount, 2);
     expect(r.failed.single.id, 9);
+    expect(r.failed.single.error, 'Base translation not found.');
+  });
+
+  test('a failed row names its key and language when the service does', () {
+    // "id 495911: AI response changed the symbols" told nobody which string
+    // of which language had failed.
+    final Map<String, dynamic> body = <String, dynamic>{
+      'status': 'partial',
+      'results': <String, dynamic>{
+        'failed': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'translation_id': 495911,
+            'key': 'channel.hoursThere',
+            'locale': 'ko',
+            'error': 'AI response changed the symbols: ~ was added.',
+          },
+        ],
+      },
+    };
+    const String shown =
+        'channel.hoursThere [ko]: AI response changed the symbols: ~ was added.';
+    expect(BatchTranslateResult.fromJson(body).failed.single.error, shown);
+    expect(batchRowErrorsFrom(body).single.error, shown);
   });
 }

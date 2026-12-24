@@ -9,7 +9,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HttpClient, Platform, stderr;
+import 'dart:io' show HttpClient, Platform, gzip, stderr;
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
@@ -544,6 +544,16 @@ String keyStem(final String key) {
   return space < 0 ? key : key.substring(0, space);
 }
 
+/// The error of one failed row, led by the key and language the service
+/// names for it: an id alone ("id 495911: ...") told nobody which string.
+String _rowError(final Map<String, dynamic> row) {
+  final String error = (row['error'] ?? '') as String;
+  final Object? key = row['key'];
+  final Object? locale = row['locale'];
+  if (key is! String || locale is! String) return error;
+  return '$key [$locale]: $error';
+}
+
 /// The per-row failures carried on a batch response body, if it has any.
 ///
 /// The batch endpoint answers 400 — not 207 — when *every* row in the chunk
@@ -566,10 +576,7 @@ List<({int? id, String error})> batchRowErrorsFrom(
   return <({int? id, String error})>[
     for (final Object? row in failed)
       if (row is Map<String, dynamic>)
-        (
-          id: row['translation_id'] as int?,
-          error: (row['error'] ?? '') as String
-        ),
+        (id: row['translation_id'] as int?, error: _rowError(row)),
   ];
 }
 
@@ -597,7 +604,7 @@ class BatchTranslateResult {
           .map(
             (final e) => (
               id: (e['translation_id'] ?? 0) as int,
-              error: (e['error'] ?? '') as String,
+              error: _rowError(e as Map<String, dynamic>),
             ),
           )
           .toList(),
@@ -673,6 +680,9 @@ class FlavorSummary {
 
 /// Seconds one request may take before the CLI gives up.
 const String kTimeoutEnvVar = 'FL_HTTP_TIMEOUT';
+
+/// Uploads larger than this many bytes are sent gzipped.
+const int kPackUploadOver = 512 * 1024;
 
 class ManagementClient {
   ManagementClient({
@@ -1188,10 +1198,9 @@ class ManagementClient {
           // Queued on the server instead of filled inside this request, which
           // the gateway cut at 120s while the import had in fact landed.
           ..fields['translate_async'] = translateAsync.toString()
-          ..files.add(http.MultipartFile.fromString(
-            'arb_file',
+          ..files.add(_upload(
             arbContent,
-            filename: fileName ??
+            fileName ??
                 (languageCode == null
                     ? 'Localizable.xcstrings'
                     : 'app_${arbSuffix(languageCode)}.arb'),
@@ -1394,8 +1403,28 @@ class ManagementClient {
     }
   }
 
+  /// [content] as the `arb_file` of an import. A large file goes gzipped
+  /// under `<name>.gz`: the service's gateway takes 1 MB per request, and a
+  /// String Catalog of a few thousand keys is larger than that as text.
+  static http.MultipartFile _upload(final String content, final String name) {
+    final List<int> raw = utf8.encode(content);
+    if (raw.length <= kPackUploadOver) {
+      return http.MultipartFile.fromString('arb_file', content, filename: name);
+    }
+    return http.MultipartFile.fromBytes('arb_file', gzip.encode(raw),
+        filename: '$name.gz');
+  }
+
   ApiException _errorFor(
       final String method, final String path, final http.Response res) {
+    if (res.statusCode == 413) {
+      return ApiException(
+        413,
+        'The file is too large for one request to the service, even packed '
+        '(about 1 MB on the wire). Import it in parts, or write to '
+        'support@flutterlocalisation.com to have the limit raised.',
+      );
+    }
     Map<String, dynamic>? parsed;
     String message;
     try {

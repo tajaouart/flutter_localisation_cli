@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.30.5] - 2026-12-24
+### Fixed
+- `fl import` of a file over 1 MB no longer fails with "Request Entity Too Large": a String
+  Catalog of 1,068,271 bytes was refused by the service's gateway, and the catalog had to be cut
+  by hand. A file over 512 KB is now sent gzipped and unpacked by the service, which leaves room
+  for about ten times as much. A file too large even so gets a message that says so.
+- A translation that failed is listed with its key and language, where only an id was shown
+  ("id 495911: AI response changed the symbols").
+
 ## [1.30.4] - 2026-12-24
 ### Fixed
 - `fl pull --no-git` and `fl export` give every ARB file the same `@@last_modified` again as
