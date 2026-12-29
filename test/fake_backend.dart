@@ -85,6 +85,7 @@ class ReceivedImport {
       RegExp('name="$name"\\r?\\n\\r?\\n([^\\r\\n]*)')
           .firstMatch(body)
           ?.group(1);
+  String? get platform => _field('platform');
   String? get fileName =>
       RegExp(r'filename="([^"]+)"').firstMatch(body)?.group(1);
 }

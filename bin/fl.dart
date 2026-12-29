@@ -1556,10 +1556,10 @@ class RetranslateCommand extends Command<int> with _ApiCommand {
   String get description =>
       'AI-translate every empty value, and every unchecked value still identical '
       'to the source. With --changed, also every value whose base text changed '
-      'since.';
+      'since. Keys named are translated again whatever state they are in.';
   @override
   String get invocation =>
-      'fl retranslate [--changed] [--locale ar --locale ru] '
+      'fl retranslate [<key> ...] [--changed] [--locale ar --locale ru] '
       '[--accept-unchanged] [--include-variants] [--target ios]';
 
   @override
@@ -1576,6 +1576,7 @@ class RetranslateCommand extends Command<int> with _ApiCommand {
         acceptUnchanged: argResults!['accept-unchanged'] as bool,
         includeVariants: argResults!['include-variants'] as bool,
         changed: argResults!['changed'] as bool,
+        keys: argResults!.rest,
         target: argResults!['target'] as String?,
       );
       if (jsonOut) return emit(r);
@@ -1831,6 +1832,7 @@ class StatusCommand extends Command<int> with _ApiCommand {
       var totalOutdated = 0;
       var totalToCheck = 0;
       final Map<String, int> totalOver = <String, int>{};
+      final Map<String, List<String>> missingTexts = <String, List<String>>{};
       for (final row in (r.data['locales'] as List)) {
         final Map<String, dynamic> m = row as Map<String, dynamic>;
         final String tag = (m['base'] as bool)
@@ -1842,6 +1844,10 @@ class StatusCommand extends Command<int> with _ApiCommand {
         // the source text is otherwise indistinguishable from a finished 100%.
         final int untranslated = (m['untranslated'] as int?) ?? 0;
         totalUntranslated += untranslated;
+        ((m['platform_text_missing'] as Map<String, dynamic>?) ??
+                const <String, dynamic>{})
+            .forEach((final String t, final dynamic n) =>
+                (missingTexts[t] ??= <String>[]).add('${m['locale']} $n'));
         final String gap = untranslated > 0
             ? '  ⚠ $untranslated not translated yet (still the source text): `fl retranslate`'
             : '';
@@ -1868,8 +1874,14 @@ class StatusCommand extends Command<int> with _ApiCommand {
           '(${m['translated_percent'] ?? m['percent']}%)$gap$old$check$review$long',
         );
       }
+      _reportNotShipped(r);
       for (final Object? w in (r.data['warnings'] as List?) ?? const []) {
         stdout.writeln('  ⚠ $w');
+      }
+      for (final MapEntry<String, List<String>> e in missingTexts.entries) {
+        stdout.writeln('\nText(s) the source words its own way for ${e.key}, '
+            'with no translation of that wording: ${e.value.join(', ')}. '
+            '`fl retranslate --target ${e.key}` writes them.');
       }
       final List<dynamic> review =
           (r.data['needs_review'] as List?) ?? const <dynamic>[];
@@ -1936,6 +1948,31 @@ class StatusCommand extends Command<int> with _ApiCommand {
   }
 }
 
+/// What is left to do in a language, after its count.
+String _gaps(final Map<String, dynamic> m) {
+  final int copies = (m['untranslated'] as int?) ?? 0;
+  final int outdated = (m['outdated'] as int?) ?? 0;
+  return '${copies > 0 ? '  ⚠ $copies still the source text' : ''}'
+      '${outdated > 0 ? '  ⚠ $outdated translate an older base text' : ''}';
+}
+
+/// Name the project's languages this repository leaves out, with what is
+/// left in each.
+void _reportNotShipped(final OpResult r) {
+  final List<Map<String, dynamic>> rows =
+      ((r.data['not_shipped_here'] as List<dynamic>?) ?? const <dynamic>[])
+          .cast<Map<String, dynamic>>();
+  if (rows.isEmpty) return;
+  stdout.writeln('\nNot shipped by this repository, so not counted above:');
+  for (final Map<String, dynamic> m in rows) {
+    stdout.writeln('  ${m['locale']}: ${m['translated']}/${m['total']} '
+        'translated${_gaps(m)}');
+  }
+  stdout.writeln('To ship one, list it under "locales" in '
+      'flutterlocalisation.json. `fl retranslate --locale <code>` translates '
+      'it either way.');
+}
+
 /// Manage the locales on a flavor.
 ///
 /// `add --auto-translate` is the bulk primitive for a new language: ONE request,
@@ -1981,8 +2018,9 @@ class LanguagesListCommand extends Command<int> with _ApiCommand {
         final Map<String, dynamic> m = row as Map<String, dynamic>;
         final String tag = (m['base'] as bool) ? ' (base)' : '';
         stdout.writeln(
-            '  ${m['locale']}$tag: ${m['filled']}/${m['keys']} filled'
-            '${m['here'] == false ? '  (not shipped by this repository)' : ''}');
+            '  ${m['locale']}$tag: ${m['translated']}/${m['keys']} translated'
+            '${m['here'] == false ? '  (not shipped by this repository)' : ''}'
+            '${_gaps(m)}');
       }
       for (final Object? w in (r.data['warnings'] as List?) ?? const []) {
         stdout.writeln('  ⚠ $w');

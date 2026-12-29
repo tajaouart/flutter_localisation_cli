@@ -593,4 +593,29 @@ void main() {
           allOf(contains('no'), contains('nb')));
     });
   });
+
+  test('listLanguages does not count a copy of the source as translated',
+      () async {
+    final OpResult r = await Operations(
+            ManagementClient(
+                baseUrl: 'http://t',
+                token: 'x',
+                httpClient:
+                    MockClient((final http.Request _) async => http.Response(
+                        _project(keys: 3, extra: <String, List<String>>{
+                          'fr': <String>['un', 'word 1', ''],
+                        }).replaceAll('"v1"', '"word 1"'),
+                        200))),
+            7,
+            flavor: 'default',
+            budget: CallBudget.disabled())
+        .listLanguages();
+    final Map<String, dynamic> fr = (r.data['locales'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((final Map<String, dynamic> m) => m['locale'] == 'fr');
+    expect(fr['filled'], 2);
+    expect(fr['translated'], 1);
+    expect(fr['untranslated'], 1);
+    expect(fr['outdated'], 0);
+  });
 }

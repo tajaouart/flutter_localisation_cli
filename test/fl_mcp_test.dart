@@ -700,7 +700,7 @@ void main() {
     expect((props('edit_string')['target'] as Map<String, dynamic>)['enum'],
         containsAll(<String>['ios', 'flutter', 'ios/applewatch']));
     expect(props('translate_key'), contains('target'));
-    expect(props('retranslate'), contains('target'));
+    expect(props('retranslate').keys, containsAll(<String>['target', 'keys']));
     expect(props('shorten').keys,
         containsAll(<String>['target', 'keys', 'locales', 'apply']));
     final Map<String, dynamic> edit = tools.firstWhere(

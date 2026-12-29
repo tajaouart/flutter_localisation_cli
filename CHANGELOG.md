@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.31.0] - 2026-12-29
+### Added
+- `fl retranslate <key> <key>` translates the named keys again whatever state they are in, in
+  every language the repository ships or in the ones named with `--locale` (MCP: `retranslate`
+  with `keys`). It used to take one `fl translate <key> --all` per key.
+- `fl status` lists the project's languages the repository does not ship, with what is left in
+  each. They were left out without a word: five languages read as finished while thousands of
+  their texts were still in the source language.
+- `fl status` says when the source has its own text for a platform and a language has no
+  translation of that wording.
+- `fl retranslate` of 20 values or more names the languages with no formal or informal style set.
+
+### Fixed
+- `fl languages` counts what is translated. "5548/5548 filled" included the rows that still hold
+  the source text; those and the outdated ones are now shown beside the count. `--json` keeps
+  `filled` and adds `translated`, `untranslated` and `outdated`.
+- `fl status` run in a folder that shows no platform of the project counted 14 texts out of 5,548
+  and said "this repository: " followed by nothing. It counts them all.
+- The percentages of `fl status` are rounded down: 5,529 of 5,550 read as 100%.
+- A row left for review because it equals its source says so instead of "no reason given".
+- `fl import` tells the service which platform the repository is. A file of plain strings from a
+  website was taken for a Flutter app's and its keys were in no file of the project.
+
 ## [1.30.6] - 2026-12-24
 ### Fixed
 - `fl status` and `fl retranslate` no longer count a word the translator kept as it is ("Fitness",

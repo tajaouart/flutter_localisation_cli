@@ -247,6 +247,7 @@ budget, and it is refused after a few calls:
 | `fl retranslate --locale <one>` per locale | `fl retranslate` (no `--locale` = every locale) |
 | `fl translate <key>` per key            | `fl retranslate`                                 |
 | `fl translate <key> --all` per reworded key | `fl retranslate --changed`                   |
+| `fl translate <key> --all` per key to redo | `fl retranslate <key> <key> <key>`            |
 | `fl style set <locale> --instructions` per locale | `fl style set --all --instructions "..."` |
 
 A 429 or a refusal is never a signal to sleep and retry: backing off runs the

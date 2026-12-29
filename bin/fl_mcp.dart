@@ -607,19 +607,26 @@ List<Map<String, dynamic>> toolDefinitions() => <Map<String, dynamic>>[
         'description': 'Bulk-fix locales that are filled but NOT translated. Finds every value that '
             'is empty, or still byte-identical to the source and not yet marked '
             'checked, and AI-translates it across whole locales in batched requests. '
-            'This is the repair path for the case list_languages cannot show you: a '
-            'locale reports 100% filled because its rows hold the untranslated source '
-            'text, so the app ships in the source language while completion looks '
-            'done. translate_key cannot fix it — those rows are not "missing", and it '
+            'list_status and list_languages count them as "untranslated": the rows '
+            'are filled, with the source text, so the app ships in the source '
+            'language. translate_key cannot fix it: those rows are not "missing", and it '
             'is one key per call. Values that are correctly identical to the source '
             '(loanwords, product names, notation) should be marked checked, which '
             'excludes them from future runs. changed=true also redoes every value '
             'whose base text was edited after it was translated (the result of an '
             'edit, and of this tool without it, counts them as "outdated"). '
+            'keys redoes chosen strings, whatever state they are in. '
             'Preview by default; apply=true writes.',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'properties': <String, dynamic>{
+            'keys': <String, dynamic>{
+              'type': 'array',
+              'items': <String, dynamic>{'type': 'string'},
+              'description':
+                  'Translate only these keys again, reviewed or not, in one '
+                      'request. Use this instead of translate_key per key.',
+            },
             'locales': <String, dynamic>{
               'type': 'array',
               'items': <String, dynamic>{'type': 'string'},
@@ -1505,6 +1512,8 @@ Future<void> _callTool(
           acceptUnchanged: (a['accept_unchanged'] ?? false) as bool,
           includeVariants: (a['include_variants'] ?? false) as bool,
           changed: (a['changed'] ?? false) as bool,
+          keys: ((a['keys'] as List<dynamic>?) ?? const <dynamic>[])
+              .cast<String>(),
           target: _textArg(a, 'target'),
         );
       case 'shorten':

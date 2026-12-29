@@ -187,8 +187,59 @@ void main() {
     haveFrench();
     final Run r = await fl(<String>['languages', 'list']);
     expect(r.code, 0, reason: r.err);
-    expect(r.out, contains(RegExp(r'fr: \d+/\d+ filled\n')));
+    expect(
+        r.out, contains('  fr: 0/1 translated  ⚠ 1 still the source text\n'));
     expect(r.out, contains(RegExp(r'de: .*not shipped by this repository')));
+  });
+
+  test('status lists apart what the repository does not ship', () async {
+    haveFrench();
+    backend.targets['de'] = <String, dynamic>{
+      'value': 'Reinigung… noch {arg1} s',
+      'is_outdated': true,
+    };
+    final Run r = await fl(<String>['status']);
+    expect(r.code, 0, reason: r.err);
+    expect(r.out, contains('Not shipped by this repository'));
+    expect(r.out,
+        contains('de: 1/1 translated  ⚠ 1 translate an older base text\n'));
+    expect(r.out, contains('ja: 0/1 translated  ⚠ 1 still the source text\n'));
+
+    final Map<String, dynamic> data =
+        (await fl(<String>['status', '--json'])).json;
+    expect(<Object?>[
+      for (final dynamic l in data['locales'] as List<dynamic>)
+        (l as Map<String, dynamic>)['locale'],
+    ], <String>[
+      'fr',
+      'en'
+    ]);
+    expect(data['not_shipped_here'], hasLength(2));
+  });
+
+  test('a repository that ships every language has nothing to list apart',
+      () async {
+    final Run r = await fl(<String>['status']);
+    expect(r.out, isNot(contains('Not shipped by this repository')));
+  });
+
+  test('retranslate takes the keys to redo', () async {
+    haveFrench();
+    backend.targets['fr'] = <String, dynamic>{
+      'value': 'Nettoyage… {arg1} s',
+      'is_checked': true,
+    };
+    final Run r = await fl(<String>['retranslate', 'running', '--dry-run']);
+    expect(r.code, 0, reason: r.err);
+    expect(r.out, contains('would translate 1 value(s) across 1 locale(s)'));
+    expect(r.out, contains('Marked checked before: 1.'));
+  });
+
+  test('an import says which platform the repository is', () async {
+    at('p.arb').writeAsStringSync('{"@@locale": "en", "web": "Only the site"}');
+    final Run r = await fl(<String>['import', 'p.arb', '--language', 'en']);
+    expect(r.code, 0, reason: r.err);
+    expect(backend.imports.single.platform, 'angular');
   });
 
   test('a language added from a narrowed repository is listed in its config',

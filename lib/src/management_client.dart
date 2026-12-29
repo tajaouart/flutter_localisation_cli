@@ -379,7 +379,11 @@ class ProjectData {
   /// they are another repository's to count and translate. Empty when the
   /// repository holds every platform of the project.
   Set<String> keysElsewhere(final FlavorData f) {
-    if (localPlatforms.length >= platforms.length) return const <String>{};
+    // With no platform settled on, nothing is known to be another
+    // repository's: counted out, a project of 5,548 texts read "14/14 (100%)".
+    if (localPlatforms.isEmpty || localPlatforms.length >= platforms.length) {
+      return const <String>{};
+    }
     final Map<String, List<String>> on = <String, List<String>>{};
     for (final LanguageData l in f.languages) {
       for (final TranslationEntry t in l.translations) {
@@ -1177,6 +1181,7 @@ class ManagementClient {
     final bool prune = false,
     final bool languageConfirmed = false,
     final String? fileName,
+    final AppPlatform? platform,
   }) async {
     final Uri uri = _uri('/api/project/$projectId/import-arb/');
     const String path = '/api/project/.../import-arb/';
@@ -1215,6 +1220,8 @@ class ManagementClient {
         // The service refuses a source file that reads as another language
         // until the caller says the language is right.
         if (languageConfirmed) req.fields['language_confirmed'] = 'true';
+        // Whose keys a file of plain strings brings: nothing in it says.
+        if (platform != null) req.fields['platform'] = platform.wire;
         res = await _exchange(req, 'POST $path');
       } on ManagementException {
         rethrow;

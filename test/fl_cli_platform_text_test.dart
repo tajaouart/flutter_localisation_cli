@@ -224,6 +224,36 @@ void main() {
     expect(r.out, contains('`fl shorten --target ios`'));
   });
 
+  test('status says which languages lack a text the source has for a platform',
+      () async {
+    backend.overrides = <String, List<Map<String, dynamic>>>{
+      'en': <Map<String, dynamic>>[
+        <String, dynamic>{'target': 'ios', 'value': '{arg1} s'},
+      ],
+    };
+    // A folder that shows neither app holds no platform for sure.
+    expect((await fl(<String>['status'])).out,
+        isNot(contains('words its own way')));
+
+    File(p.join(checkout, 'flutterlocalisation.json'))
+        .writeAsStringSync(jsonEncode(<String, Object>{
+      'base_url': backend.url,
+      'project': 'Gush',
+      'platforms': <String>['ios'],
+    }));
+    final Run r = await fl(<String>['status']);
+    expect(r.code, 0, reason: r.err);
+    expect(
+        r.out, contains('for ios, with no translation of that wording: fr 1'));
+    expect(r.out, contains('`fl retranslate --target ios`'));
+
+    backend.overrides['fr'] = <Map<String, dynamic>>[
+      <String, dynamic>{'target': 'ios', 'value': '{arg1} s'},
+    ];
+    expect((await fl(<String>['status'])).out,
+        isNot(contains('words its own way')));
+  });
+
   test('shorten sends the keys over the limit and reports them fitting',
       () async {
     backend.keyMaxLength = <String, int>{'ios': 10};

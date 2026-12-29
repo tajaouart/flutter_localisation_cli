@@ -256,3 +256,14 @@ String fileTagFor(final String code, final bool Function(String tag) exists) {
   }
   return own;
 }
+
+/// Languages that address the reader formally or informally (Sie or du), so a
+/// translation with no style set has to pick one.
+const Set<String> _formalOrInformal = <String>{
+  ...<String>['cs', 'de', 'el', 'es', 'fr', 'hi', 'hu', 'id', 'it', 'ja', 'ko'],
+  ...<String>['nl', 'pl', 'pt', 'ro', 'ru', 'sk', 'th', 'tr', 'uk', 'vi', 'zh'],
+};
+
+/// Whether [code] is written differently to a friend and to a customer.
+bool choosesAddress(final String code) =>
+    _formalOrInformal.contains(code.split('-').first);

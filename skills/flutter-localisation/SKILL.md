@@ -78,9 +78,10 @@ Read strings with `context.tr.someKey`. `TranslationProvider` must sit below `Ma
 - [ ] Fix one translation: `fl edit greeting --locale fr --value "Bonjour"`.
 - [ ] Reword source strings: `fl edit <key> --value "..."` for one, an ARB and `fl import reworded.arb --overwrite` for several, then one `fl retranslate --changed` for every language. The regional variants of the source language (`en-US`, `en-GB` for `en`) take the new text by themselves and `fl edit` says so: never write them one by one.
 - [ ] Fill missing translations: `fl translate <key> --missing`, or `fl retranslate` for every locale.
+- [ ] Redo chosen translations, reviewed or not: `fl retranslate <key> <key>` (MCP: `retranslate` with `keys`), one call for all of them.
 - [ ] Bring the files in: `fl pull`, then regenerate, or `fl sync` to do both. `fl sync app_en.arb` imports, pulls and regenerates in one go.
 - [ ] Use the key in code: `context.tr.checkoutButton`.
-- [ ] Check: `fl status` shows completion per locale.
+- [ ] Check: `fl status` shows completion per locale, and lists apart the project's languages this repository does not ship.
 
 A pull or sync refuses when a key, or a text in any ARB, exists only on disk (a translation never imported, a text reworded since the last sync). That is work somebody has not sent yet: `fl pull --adopt` imports it first, along with the ARBs of the other languages beside the template. `--discard-local` drops it, so use it only when the user says to. `fl import` refuses a file sent as the source language that reads as another language: the `--language` is wrong, and `--confirm-language` is only for when the user confirms the language. `fl import app_en.arb` without `--language` imports as the language the file names (`@@locale`, else the file name), not as the base.
 

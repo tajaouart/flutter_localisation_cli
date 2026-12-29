@@ -204,6 +204,136 @@ void main() {
     expect(m.batches, isEmpty);
   });
 
+  test('status is at 100% only when everything is translated', () async {
+    final List<String> base = <String>[
+      for (int i = 0; i < 300; i++) 'source $i',
+    ];
+    final String p = _project(base: base, locales: <String, List<Row>>{
+      'fr': <Row>[v('source 0'), for (int i = 1; i < 300; i++) v('texte $i')],
+    });
+    final OpResult r = await _ops(_mock(before: p, after: p).client).status();
+    final Map<String, dynamic> fr = (r.data['locales'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((final Map<String, dynamic> m) => m['locale'] == 'fr');
+    expect(fr['translated'], 299);
+    expect(fr['translated_percent'], 99);
+    expect(fr['percent'], 100);
+  });
+
+  group('named keys', () {
+    final String p = _project(
+      base: <String>['Hello', 'Bye', 'Save'],
+      locales: <String, List<Row>>{
+        'fr': <Row>[v('Bonjour', checked: true), v('Bye'), v('Enregistrer')],
+        'de': <Row>[v('Hallo'), v('Tschüss'), v('Speichern')],
+        'en-GB': <Row>[v('Hello'), v('Bye'), v('Save')],
+      },
+    );
+
+    test('are sent whatever state they are in, and nothing else is', () async {
+      final m = _mock(before: p, after: p);
+
+      final OpResult r =
+          await _ops(m.client).retranslate(keys: <String>['k0', 'k2']);
+
+      // Not k1, which is still the source text in French, nor en-GB, which
+      // follows the source by itself.
+      expect(m.batches.expand((final List<int> b) => b),
+          unorderedEquals(<int>[1000, 1002, 1100, 1102]));
+      expect(r.data['keys'], <String>['k0', 'k2']);
+      expect(r.data['checked_redone'], 1);
+      expect(r.message, contains('Marked checked before: 1.'));
+    });
+
+    test('keep to --locale, and a dry run says they were named', () async {
+      final m = _mock(before: p, after: p);
+
+      final OpResult r = await _ops(m.client).retranslate(
+          keys: <String>['k2'], locales: <String>['de'], dryRun: true);
+
+      expect(r.data['planned'], <Map<String, String>>[
+        <String, String>{
+          'locale': 'de',
+          'key': 'k2',
+          'value': 'Speichern',
+          'why': 'named',
+        },
+      ]);
+      expect(m.batches, isEmpty);
+    });
+
+    test('that do not exist send nothing', () async {
+      final m = _mock(before: p, after: p);
+
+      await expectLater(_ops(m.client).retranslate(keys: <String>['k0', 'zz']),
+          throwsA(isA<ResolveException>()));
+      expect(m.batches, isEmpty);
+    });
+
+    test('no other language has are not an error', () async {
+      final String alone = _project(base: <String>['Hello']);
+      final m = _mock(before: alone, after: alone);
+
+      final OpResult r = await _ops(m.client).retranslate(keys: <String>['k0']);
+
+      expect(r.ok, isTrue);
+      expect(r.message, contains('no other language of this repository'));
+    });
+  });
+
+  group('the tone hint', () {
+    Future<OpResult> run(final int rows, {final Map<String, dynamic>? styles}) {
+      final List<String> base = <String>[
+        for (int i = 0; i < rows; i++) 'source $i',
+      ];
+      final String p = _project(base: base, locales: <String, List<Row>>{
+        for (final String code in <String>['de', 'fr', 'sv'])
+          code: <Row>[for (final String s in base) v(s)],
+      });
+      return _ops(MockClient((final http.Request req) async =>
+          req.url.path.endsWith('/language-styles/')
+              ? styles == null
+                  ? http.Response('{"error": "no"}', 403)
+                  : http.Response(jsonEncode(styles), 200)
+              : http.Response(p, 200))).retranslate(dryRun: true);
+    }
+
+    Map<String, dynamic> styles({final String project = ''}) =>
+        <String, dynamic>{
+          'project_instructions': project,
+          'languages': <Map<String, dynamic>>[
+            for (final (String, String) l in <(String, String)>[
+              ('de', ''),
+              ('fr', 'informal'),
+              ('sv', ''),
+            ])
+              <String, dynamic>{
+                'code': l.$1,
+                'formality': l.$2,
+                'instructions': '',
+              },
+          ],
+        };
+
+    test('names the languages that have to choose and were not told', () async {
+      final OpResult r = await run(20, styles: styles());
+      expect(r.data['no_tone'], <String>['de']);
+      expect(r.message, contains('fl style set de --informal'));
+    });
+
+    test('is not given for a few values, nor when the project says', () async {
+      expect((await run(2, styles: styles())).data, isNot(contains('no_tone')));
+      expect((await run(20, styles: styles(project: 'Say du.'))).data,
+          isNot(contains('no_tone')));
+    });
+
+    test('never fails the run', () async {
+      final OpResult r = await run(20);
+      expect(r.ok, isTrue);
+      expect(r.data, isNot(contains('no_tone')));
+    });
+  });
+
   test('skips keys whose source value is itself empty', () async {
     final String p = _project(
       base: <String>['', 'Save'],

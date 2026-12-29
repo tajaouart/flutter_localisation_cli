@@ -200,4 +200,25 @@ void main() {
     expect(r.data['outdated'], 2);
     expect(r.message, contains('`fl retranslate --changed` redoes them.'));
   });
+
+  test('an answer equal to its source says so when the service does not',
+      () async {
+    final Map<String, dynamic> project =
+        jsonDecode(_project()) as Map<String, dynamic>;
+    final dynamic fr =
+        (((project['flavors'] as List)[0] as Map)['languages'] as List)[1];
+    (((fr as Map)['translations'] as List)[0] as Map)['review_reason'] = '';
+    final OpResult r = await Operations(
+            ManagementClient(
+                baseUrl: 'http://t',
+                token: 'x',
+                httpClient: MockClient((final http.Request _) async =>
+                    http.Response(jsonEncode(project), 200))),
+            7,
+            flavor: 'default',
+            budget: CallBudget.disabled())
+        .status();
+    expect(((r.data['needs_review'] as List).single as Map)['reason'],
+        startsWith('same as the source text'));
+  });
 }

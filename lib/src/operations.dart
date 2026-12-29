@@ -1085,6 +1085,9 @@ class Operations {
         translateAsync: translate,
         prune: prune,
         languageConfirmed: confirmLanguage,
+        platform: project.localPlatforms.length == 1
+            ? project.localPlatforms.single
+            : null,
         fileName: fileName);
 
     final ({String phrase, String hint, Map<String, dynamic> data}) outcome =
@@ -1428,23 +1431,33 @@ class Operations {
     final Set<String>? keys,
     final List<String>? locales,
     final Set<String> skipKeys = const <String>{},
-  }) =>
-      <Map<String, String>>[
-        for (final LanguageData l in languages ?? f.languages)
-          if (!l.isBase &&
-              (locales == null ||
-                  locales.contains(l.code) ||
-                  projectSpelling(l.code, locales) != null))
-            for (final TranslationEntry t in l.translations)
-              if (t.flaggedForReview &&
-                  !skipKeys.contains(t.key) &&
-                  (keys == null || keys.contains(t.key)))
-                <String, String>{
-                  'key': t.key,
-                  'locale': l.code,
-                  'reason': t.reviewReason,
-                },
-      ];
+  }) {
+    final Map<String, String> baseByKey = _baseTexts(f);
+    return <Map<String, String>>[
+      for (final LanguageData l in languages ?? f.languages)
+        if (!l.isBase &&
+            (locales == null ||
+                locales.contains(l.code) ||
+                projectSpelling(l.code, locales) != null))
+          for (final TranslationEntry t in l.translations)
+            if (t.flaggedForReview &&
+                !skipKeys.contains(t.key) &&
+                (keys == null || keys.contains(t.key)))
+              <String, String>{
+                'key': t.key,
+                'locale': l.code,
+                'reason': _reviewReason(t, baseByKey[t.key]),
+              },
+    ];
+  }
+
+  /// Services before the reason was kept left it empty for an answer equal to
+  /// its source.
+  static String _reviewReason(final TranslationEntry t, final String? base) =>
+      t.reviewReason.isEmpty && base != null && t.value.trim() == base.trim()
+          ? 'same as the source text: translate it, or mark it checked if it '
+              'is right'
+          : t.reviewReason;
 
   /// [r] ending with the rows the service left for review among [keys] in
   /// [locales] (all when null).
@@ -2746,8 +2759,10 @@ class Operations {
     final bool includeVariants = false,
     final bool changed = false,
     final String? target,
+    final List<String> keys = const <String>[],
   }) async {
     final OpResult r = await _retranslate(
+        keys: keys,
         locales: locales,
         dryRun: dryRun,
         chunkSize: chunkSize,
@@ -2755,10 +2770,14 @@ class Operations {
         includeVariants: includeVariants,
         changed: changed,
         target: target);
-    return dryRun ? r : _withReview(r, locales: locales);
+    if (dryRun) return r;
+    final List<dynamic>? named = r.data['keys'] as List<dynamic>?;
+    return _withReview(r,
+        keys: named?.cast<String>().toSet(), locales: locales);
   }
 
   Future<OpResult> _retranslate({
+    required final List<String> keys,
     final List<String>? locales,
     final bool dryRun = false,
     final int chunkSize = _defaultChunkSize,
@@ -2772,13 +2791,21 @@ class Operations {
     // every locale in the same pass, for the same rows.
     budget.guard(
       command: 'retranslate',
-      narrow: locales != null && locales.length == 1,
-      bulkForm: 'fl retranslate'
-          '${acceptUnchanged ? ' --accept-unchanged' : ''}'
-          '   # no --locale: every locale, one pass',
+      narrow: keys.isEmpty
+          ? locales != null && locales.length == 1
+          : keys.length == 1,
+      bulkForm: keys.isEmpty
+          ? 'fl retranslate'
+              '${acceptUnchanged ? ' --accept-unchanged' : ''}'
+              '   # no --locale: every locale, one pass'
+          : 'fl retranslate <key> <key> <key>',
     );
     if (target != null) requireTextTarget(target);
     final ProjectData project = await client.getProject(projectId);
+    // Named keys are redone whatever state they are in.
+    final Set<String> named = <String>{
+      for (final String k in keys) project.canonicalKey(k, flavorName: flavor),
+    };
     if (target != null) project.requirePlatformText('--target');
     final FlavorData f = project.flavor(flavor);
     final String? baseCode = project.baseLanguage(flavor)?.code;
@@ -2791,7 +2818,9 @@ class Operations {
         if (l.code == baseCode)
           for (final TranslationEntry t in l.translations)
             if ((target == null || t.overrideFor(target) != null) &&
-                !elsewhere.contains(t.key))
+                (named.isEmpty
+                    ? !elsewhere.contains(t.key)
+                    : named.contains(t.key)))
               t.key: t.value,
     };
 
@@ -2819,6 +2848,8 @@ class Operations {
     // only when asked for: a corrected typo in the base does not make thirty
     // reviewed translations wrong.
     var outdated = 0;
+    // Named rows a person had marked checked.
+    var checked = 0;
     // A locale named explicitly is worked on wherever it ships; without one,
     // only the languages this repository ships.
     for (final LanguageData l in locales != null && locales.isNotEmpty
@@ -2838,10 +2869,24 @@ class Operations {
         final String? base = baseByKey[t.key];
         if (base == null || base.trim().isEmpty) continue;
         if (target != null) {
-          if (_targetNeedsWork(t, target)) {
+          if (named.isNotEmpty || _targetNeedsWork(t, target)) {
             ids.add(t.id);
             n++;
           }
+          continue;
+        }
+        if (named.isNotEmpty) {
+          // A variant of the source language follows the source by itself.
+          if (identicalIsFine) continue;
+          if (t.isChecked) checked++;
+          ids.add(t.id);
+          n++;
+          planned.add(<String, String>{
+            'locale': l.code,
+            'key': t.key,
+            'value': t.value,
+            'why': 'named',
+          });
           continue;
         }
         final bool needsWork = t.value.trim().isEmpty ||
@@ -2874,25 +2919,37 @@ class Operations {
             'since: `fl retranslate --changed` redoes them.';
     final Map<String, dynamic> outdatedData = <String, dynamic>{
       if (!changed && outdated > 0) 'outdated': outdated,
+      if (named.isNotEmpty) 'keys': named.toList(),
+      if (checked > 0) 'checked_redone': checked,
     };
+    final String checkedNote =
+        checked == 0 ? '' : ' Marked checked before: $checked.';
 
     if (ids.isEmpty) {
       return OpResult(
         true,
-        target != null
-            ? 'Nothing to translate: every $target text of the base language '
-                'is in every locale.'
-            : changed || outdated == 0
-                ? 'Nothing to translate — every locale differs from the base.'
-                : 'Nothing is missing.$outdatedHint',
+        named.isNotEmpty
+            ? 'Nothing to translate: no other language of this repository has '
+                'these keys.'
+            : target != null
+                ? 'Nothing to translate: every $target text of the base language '
+                    'is in every locale.'
+                : changed || outdated == 0
+                    ? 'Nothing to translate: every locale differs from the base.'
+                    : 'Nothing is missing.$outdatedHint',
         outdatedData,
       );
     }
+    final List<String> noTone = target == null && ids.length >= _manyValues
+        ? await _withoutTone(perLocale.keys)
+        : const <String>[];
+    if (noTone.isNotEmpty) outdatedData['no_tone'] = noTone;
+    final String toneHint = _toneHint(noTone);
     if (dryRun) {
       return OpResult(
         true,
         'DRY RUN: would translate ${ids.length} value(s) across '
-        '${perLocale.length} locale(s).$outdatedHint',
+        '${perLocale.length} locale(s).$checkedNote$outdatedHint$toneHint',
         <String, dynamic>{
           'pending': ids.length,
           'per_locale': perLocale,
@@ -2957,7 +3014,7 @@ class Operations {
       '${perLocale.length} locale(s)${_outcomeSuffix(result)}'
       '${accepted > 0 ? ', $accepted accepted as checked' : ''}'
       '${acceptFailed.isNotEmpty ? ', ${acceptFailed.length} could not be accepted' : ''}.'
-      '$outdatedHint',
+      '$checkedNote$outdatedHint$toneHint',
       <String, dynamic>{
         if (target != null) 'target': target,
         'translated': result.translated,
@@ -2973,6 +3030,42 @@ class Operations {
     );
   }
 
+  /// From this many values on, a run is worth settling the tone for first.
+  static const int _manyValues = 20;
+
+  /// Which of [codes] address the reader formally or informally with neither
+  /// asked for. Without it the translator chose, and wrote Sie in an app that
+  /// says du.
+  Future<List<String>> _withoutTone(final Iterable<String> codes) async {
+    final List<String> asked = codes.where(choosesAddress).toList();
+    if (asked.isEmpty) return const <String>[];
+    try {
+      final Map<String, dynamic> styles =
+          await client.listLanguageStyles(projectId);
+      if ('${styles['project_instructions'] ?? ''}'.isNotEmpty) {
+        return const <String>[];
+      }
+      final Set<String> open = <String>{
+        for (final Object? row
+            in (styles['languages'] as List?) ?? const <Object?>[])
+          if (row is Map<String, dynamic> &&
+              '${row['formality'] ?? ''}'.isEmpty &&
+              '${row['instructions'] ?? ''}'.isEmpty)
+            '${row['code']}',
+      };
+      return asked.where(open.contains).toList();
+    } on Object {
+      // A hint, never a reason to fail the run.
+      return const <String>[];
+    }
+  }
+
+  static String _toneHint(final List<String> codes) => codes.isEmpty
+      ? ''
+      : '\nNo tone is set for ${codes.join(', ')}, so the translator picks '
+          'formal or informal: `fl style set ${codes.first} --informal` (or '
+          '--formal) settles it.';
+
   /// List the locales on the selected flavor.
   Future<OpResult> listLanguages() async {
     final ProjectData project = await client.getProject(projectId);
@@ -2980,6 +3073,8 @@ class Operations {
     final Set<String> here = <String>{
       for (final LanguageData l in project.shipped(f)) l.code,
     };
+    final String? baseCode = project.baseLanguage(flavor)?.code;
+    final Map<String, String> baseByKey = _baseTexts(f);
     return OpResult(
       true,
       'Languages on "${project.name}" / flavor "${f.name}".',
@@ -2993,9 +3088,7 @@ class Operations {
               'base': l.isBase,
               'here': here.contains(l.code),
               'keys': l.translations.length,
-              'filled': l.translations
-                  .where((final TranslationEntry t) => !t.isEmpty)
-                  .length,
+              ..._counts(l, baseByKey, baseCode),
             },
         ],
       },
@@ -3378,52 +3471,46 @@ class Operations {
     // added alongside as `translated` / `untranslated` / `translated_percent`
     // rather than folded into the old fields.
     final String? baseCode = project.baseLanguage(flavor)?.code;
-    final Map<String, String> baseByKey = <String, String>{
-      for (final LanguageData l in f.languages)
-        if (l.code == baseCode)
-          for (final TranslationEntry t in l.translations) t.key: t.value,
-    };
+    final Map<String, String> baseByKey = _baseTexts(f);
     final Set<String> elsewhere = project.keysElsewhere(f);
+    LanguageData ofThisRepository(final LanguageData raw) => elsewhere.isEmpty
+        ? raw
+        : LanguageData(
+            id: raw.id,
+            code: raw.code,
+            isBase: raw.isBase,
+            translations: <TranslationEntry>[
+              for (final TranslationEntry t in raw.translations)
+                if (!elsewhere.contains(t.key)) t,
+            ],
+          );
+    final Map<String, TranslationEntry> baseRows = <String, TranslationEntry>{
+      for (final LanguageData l in f.languages)
+        if (l.isBase)
+          for (final TranslationEntry t in l.translations) t.key: t,
+    };
+    final List<LanguageData> shipped = project.shipped(f);
+    final Set<String> here = <String>{
+      for (final LanguageData l in shipped) l.code,
+    };
+    // Languages of the project this repository leaves out. Unnamed, five of
+    // them read as finished while 3,300 texts of each were still English.
+    final List<Map<String, dynamic>> notHere = <Map<String, dynamic>>[
+      for (final LanguageData l in f.languages)
+        if (!here.contains(l.code))
+          <String, dynamic>{
+            'locale': l.code,
+            'total': ofThisRepository(l).translations.length,
+            ..._counts(ofThisRepository(l), baseByKey, baseCode),
+          },
+    ];
     final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
-    for (final LanguageData raw in project.shipped(f)) {
-      final LanguageData l = elsewhere.isEmpty
-          ? raw
-          : LanguageData(
-              id: raw.id,
-              code: raw.code,
-              isBase: raw.isBase,
-              translations: <TranslationEntry>[
-                for (final TranslationEntry t in raw.translations)
-                  if (!elsewhere.contains(t.key)) t,
-              ],
-            );
+    for (final LanguageData raw in shipped) {
+      final LanguageData l = ofThisRepository(raw);
       final int total = l.translations.length;
-      final int filled =
-          l.translations.where((final TranslationEntry t) => !t.isEmpty).length;
-      // Rows a reviewer has marked checked are counted as translated even when
-      // they equal the source: that is how a deliberate match is recorded.
-      // So are rows the translator wrote: it keeps "Fitness" in French on
-      // purpose, and counting those sent them back to it on every run.
-      // A variant of the base language (`en-GB` for `en`) that reads the same
-      // is finished, and so is a value with no words in it (`{count}`):
-      // flagging either sends the caller to `fl retranslate` for nothing.
-      final bool identicalIsFine =
-          baseCode != null && isVariantOf(l.code, baseCode);
-      final int sameAsBase = l.isBase || identicalIsFine
-          ? 0
-          : l.translations.where((final TranslationEntry t) {
-              final String? base = baseByKey[t.key];
-              return base != null &&
-                  base.trim().isNotEmpty &&
-                  t.value.trim() == base.trim() &&
-                  !t.isChecked &&
-                  !t.isAiTranslated &&
-                  hasTranslatableText(base);
-            }).length;
-      final int translated = l.isBase ? total : filled - sameAsBase;
-      final int outdated = l.translations
-          .where((final TranslationEntry t) => t.isOutdated && !t.isEmpty)
-          .length;
+      final Map<String, int> counts = _counts(l, baseByKey, baseCode);
+      final int filled = counts['filled']!;
+      final int translated = counts['translated']!;
       final int toCheck = l.translations
           .expand((final TranslationEntry t) => t.overrides)
           .where((final TextOverride o) => o.needsReview || o.isOutdated)
@@ -3434,6 +3521,10 @@ class Operations {
           overLimit[target] = (overLimit[target] ?? 0) + 1;
         }
       }
+      final Map<String, int> missing =
+          l.isBase || (baseCode != null && isVariantOf(l.code, baseCode))
+              ? const <String, int>{}
+              : _missingTexts(project, baseRows, l);
       final int toReview = l.isBase
           ? 0
           : l.translations
@@ -3443,22 +3534,21 @@ class Operations {
         'locale': l.code,
         'base': l.isBase,
         if (toReview > 0) 'needs_review': toReview,
-        'filled': filled,
-        'untranslated': sameAsBase,
-        'outdated': outdated,
-        'translated': translated,
+        ...counts,
         'total': total,
-        'percent': total == 0 ? 100 : ((filled / total) * 100).round(),
-        'translated_percent':
-            total == 0 ? 100 : ((translated / total) * 100).round(),
-        if (identicalIsFine) 'variant_of': baseCode,
+        // Rounded down: 5,549 of 5,550 is not 100%.
+        'percent': total == 0 ? 100 : filled * 100 ~/ total,
+        'translated_percent': total == 0 ? 100 : translated * 100 ~/ total,
+        if (baseCode != null && isVariantOf(l.code, baseCode))
+          'variant_of': baseCode,
+        if (missing.isNotEmpty) 'platform_text_missing': missing,
         if (toCheck > 0) 'platform_text_to_check': toCheck,
         if (overLimit.isNotEmpty) 'over_limit': overLimit,
       });
     }
     final List<Map<String, String>> reviewList =
         reviewRows(f, languages: project.shipped(f), skipKeys: elsewhere);
-    final bool narrowed =
+    final bool narrowed = project.localPlatforms.isNotEmpty &&
         project.localPlatforms.length != project.platforms.length;
     return OpResult(
       true,
@@ -3473,8 +3563,69 @@ class Operations {
         'platforms': platformWires(project.platforms),
         if (narrowed) 'repo_platforms': platformWires(project.localPlatforms),
         'locales': rows,
+        if (notHere.isNotEmpty) 'not_shipped_here': notHere,
       },
     );
+  }
+
+  static Map<String, String> _baseTexts(final FlavorData f) => <String, String>{
+        for (final LanguageData l in f.languages)
+          if (l.isBase)
+            for (final TranslationEntry t in l.translations) t.key: t.value,
+      };
+
+  /// How far [l] is: `filled` counts every row with a text, `translated`
+  /// leaves out the ones still holding the source text.
+  ///
+  /// Rows a reviewer has marked checked are counted as translated even when
+  /// they equal the source: that is how a deliberate match is recorded.
+  /// So are rows the translator wrote: it keeps "Fitness" in French on
+  /// purpose, and counting those sent them back to it on every run.
+  /// A variant of the base language (`en-GB` for `en`) that reads the same
+  /// is finished, and so is a value with no words in it (`{count}`):
+  /// flagging either sends the caller to `fl retranslate` for nothing.
+  static Map<String, int> _counts(final LanguageData l,
+      final Map<String, String> baseByKey, final String? baseCode) {
+    final int filled =
+        l.translations.where((final TranslationEntry t) => !t.isEmpty).length;
+    final bool identicalIsFine =
+        l.isBase || (baseCode != null && isVariantOf(l.code, baseCode));
+    final int sameAsBase = identicalIsFine
+        ? 0
+        : l.translations.where((final TranslationEntry t) {
+            final String? base = baseByKey[t.key];
+            return base != null &&
+                base.trim().isNotEmpty &&
+                t.value.trim() == base.trim() &&
+                !t.isChecked &&
+                !t.isAiTranslated &&
+                hasTranslatableText(base);
+          }).length;
+    return <String, int>{
+      'filled': filled,
+      'untranslated': sameAsBase,
+      'outdated': l.translations
+          .where((final TranslationEntry t) => t.isOutdated && !t.isEmpty)
+          .length,
+      'translated': l.isBase ? l.translations.length : filled - sameAsBase,
+    };
+  }
+
+  /// Per platform of this repository, the keys whose source has its own text
+  /// there and [l] has none: its file gets the other platform's translation,
+  /// or the source text.
+  static Map<String, int> _missingTexts(final ProjectData project,
+      final Map<String, TranslationEntry> baseRows, final LanguageData l) {
+    final Map<String, int> missing = <String, int>{};
+    for (final AppPlatform platform in project.localPlatforms) {
+      final int n = l.translations
+          .where((final TranslationEntry t) =>
+              baseRows[t.key]?.overrideFor(platform.wire) != null &&
+              t.overrideFor(platform.wire) == null)
+          .length;
+      if (n > 0) missing[platform.wire] = n;
+    }
+    return missing;
   }
 }
 

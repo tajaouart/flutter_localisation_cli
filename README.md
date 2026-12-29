@@ -95,7 +95,7 @@ translated files (`messages.fr.arb`, `fr.json`, `app_fr.arb`) keeps to the langu
 file for and says once which ones it left out and the line that pins them. A repository with
 no translated file yet takes them all. `fl languages add de` run in a repository that keeps
 to some languages lists the new one under `locales`, and `fl languages list` marks the ones
-the repository does not ship.
+the repository does not ship. `fl status` lists those apart, with what is left in each.
 
 ## CLI
 
@@ -112,7 +112,7 @@ fl edit greeting --locale fr --value "Bonjour"   # no --locale: the base languag
 fl edit done_body --locale fr --value "{arg1} en {arg2} s"   # catalog key by its stem
 fl import strings.arb -t                 # bulk-create MANY keys from one ARB, then translate
 fl translate greeting --missing          # fill only empty locales
-fl languages                             # list locales + how many keys each has filled
+fl languages                             # list locales + how much of each is translated
 fl languages add id -t                   # add a locale and AI-fill EVERY existing key
 fl languages remove id                   # drop a locale and its translations
 fl delete greeting                       # whole key (or --locale fr for one locale)
@@ -129,6 +129,7 @@ fl glossary add Snippets --as de=Schnipsel --as fr=Extraits
 fl style set de --formal                 # Sie, never du (de-AT, de-CH follow)
 fl style set --all --instructions "Never use a dash."   # one rule, every language
 fl retranslate --changed                 # redo translations of strings you reworded
+fl retranslate greeting promo            # redo these keys, reviewed or not
 fl glossary apply                        # re-translate strings that use glossary terms
 fl lock support_url                      # this key keeps the base text in every locale
 fl edit paywall_title --target ios --value "Go Pro"   # iOS gets its own, shorter text
@@ -226,6 +227,7 @@ Work must cost **O(1) requests, not O(N)**. Two commands cover every bulk case:
 | Repair every locale | `fl retranslate` (no `--locale`) | batched |
 | Accept the loanword rows | `fl retranslate --accept-unchanged` | 1 request |
 | Redo translations after rewording base strings | `fl retranslate --changed` | batched |
+| Redo chosen keys | `fl retranslate <key> <key> <key>` | batched |
 | Add one key | `fl add` | 1 request |
 
 **Reworded strings.** When the base text of a key changes, its translations in the other
