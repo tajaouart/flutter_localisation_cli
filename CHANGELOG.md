@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.31.1] - 2026-12-29
+### Fixed
+- `fl_mcp` started inside a repository works on the project its `flutterlocalisation.json` names,
+  as `fl` does. In a workspace with several projects every tool asked which one was meant.
+  `FL_PROJECT` still wins when it is set.
+
 ## [1.31.0] - 2026-12-29
 ### Added
 - `fl retranslate <key> <key>` translates the named keys again whatever state they are in, in

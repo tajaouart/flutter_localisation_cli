@@ -159,6 +159,9 @@ class FakeBackend {
   List<String> platforms = <String>['ios'];
 
   /// Flavor names, in order; each holds the same one English key.
+  /// Projects of the workspace beside Gush, as `/api/projects/` lists them.
+  List<Map<String, dynamic>> otherProjects = <Map<String, dynamic>>[];
+
   List<String> flavors = <String>['Default'];
 
   /// Locale codes of every flavor, base language first.
@@ -434,6 +437,7 @@ class FakeBackend {
                 },
             ],
           },
+          ...otherProjects,
         ],
       }));
     } else if (req.method == 'GET' && path == '/api/projects/7/') {

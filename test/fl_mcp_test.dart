@@ -803,6 +803,58 @@ void main() {
     expect(data['ok'], isTrue, reason: data.toString());
     expect(data['projects'], hasLength(1));
   });
+
+  test('fl_mcp works on the project flutterlocalisation.json names', () async {
+    backend.otherProjects = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'id': 8,
+        'name': 'Dictee',
+        'workspace': 'AylanTech',
+        'platforms': <String>['ios'],
+        'flavors': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 30,
+            'name': 'Main',
+            'base_language': 'en',
+            'languages': <String>['en'],
+          },
+        ],
+      },
+    ];
+    addTearDown(() => backend.otherProjects = <Map<String, dynamic>>[]);
+
+    Future<McpProcess> startIn(final Map<String, Object>? config) async {
+      final Directory dir = Directory.systemTemp.createTempSync('fl_mcp_repo');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      if (config != null) {
+        _write(dir, 'flutterlocalisation.json', jsonEncode(config));
+      }
+      final McpProcess started = await McpProcess.start(
+          baseUrl: backend.url, workingDirectory: dir.path);
+      addTearDown(started.stop);
+      return started;
+    }
+
+    final McpProcess inRepo = await startIn(<String, Object>{
+      'base_url': backend.url,
+      'project_id': 7,
+      'flavor': 'Default',
+    });
+    final Map<String, dynamic> own = await inRepo.call('list_languages');
+    expect(own['ok'], isTrue, reason: own.toString());
+
+    // Another project is still one argument away, and is not held to the
+    // flavor of this repository.
+    final Map<String, dynamic> other = await inRepo
+        .call('project_repo', <String, dynamic>{'project': 'Dictee'});
+    expect(other['error'].toString(), isNot(contains('Flavor')));
+
+    // Outside a repository several projects still have to be told apart.
+    final McpProcess outside = await startIn(null);
+    final Map<String, dynamic> unnamed = await outside.call('list_languages');
+    expect(unnamed['_isError'], isTrue);
+    expect(unnamed['error'], contains('say which one'));
+  });
 }
 
 String _write(final Directory dir, final String name, final String content) {

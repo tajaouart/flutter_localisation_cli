@@ -16,7 +16,8 @@
 ///                  is used as a fallback, same resolution as the `fl` CLI).
 ///   FL_BASE_URL    (optional)  defaults to `base_url` in flutterlocalisation.json,
 ///                  else https://api.flutterlocalisation.com
-///   FL_PROJECT     (optional)  default project name or id, if you don't want to pass it per call
+///   FL_PROJECT     (optional)  default project name or id; else the one
+///                  flutterlocalisation.json names in the folder it starts in
 ///   FL_FLAVOR      (optional)  default flavor
 ///
 /// Run: `dart run flutter_localisation:fl_mcp`
@@ -167,12 +168,17 @@ void _bootstrap() {
   });
   _resolver = ProjectResolver(
     _client,
-    // Accept either FL_PROJECT (name or id) or the legacy FL_PROJECT_ID.
-    defaultProject: env['FL_PROJECT'] ?? env['FL_PROJECT_ID'],
+    // FL_PROJECT (name or id), the legacy FL_PROJECT_ID, else the project the
+    // repository's flutterlocalisation.json names, as `fl` does.
+    defaultProject:
+        env['FL_PROJECT'] ?? env['FL_PROJECT_ID'] ?? cfg?.projectSelector,
     defaultFlavor: env['FL_FLAVOR'],
+    // A hint: a call that names another project is not held to this flavor.
+    flavorHint: cfg?.flavor ?? cfg?.arbDirFlavor,
   );
-  stderr.writeln(
-      'fl_mcp: ready @ $baseUrl (workspace-scoped; pick projects by name).');
+  final String? named = cfg?.project ?? cfg?.projectSelector;
+  stderr.writeln('fl_mcp: ready @ $baseUrl '
+      '(${named == null ? 'workspace-scoped; pick projects by name' : 'project "$named" unless a call names another'}).');
 }
 
 Future<void> _handle(final Map<String, dynamic> msg) async {
