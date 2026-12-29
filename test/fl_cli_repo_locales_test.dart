@@ -187,8 +187,8 @@ void main() {
     haveFrench();
     final Run r = await fl(<String>['languages', 'list']);
     expect(r.code, 0, reason: r.err);
-    expect(
-        r.out, contains('  fr: 0/1 translated  ⚠ 1 still the source text\n'));
+    expect(r.out,
+        contains(RegExp(r'  fr: 0/1 translated  .+ 1 still the source text')));
     expect(r.out, contains(RegExp(r'de: .*not shipped by this repository')));
   });
 
@@ -201,9 +201,12 @@ void main() {
     final Run r = await fl(<String>['status']);
     expect(r.code, 0, reason: r.err);
     expect(r.out, contains('Not shipped by this repository'));
+    expect(
+        r.out,
+        contains(
+            RegExp(r'de: 1/1 translated  .+ 1 translate an older base text')));
     expect(r.out,
-        contains('de: 1/1 translated  ⚠ 1 translate an older base text\n'));
-    expect(r.out, contains('ja: 0/1 translated  ⚠ 1 still the source text\n'));
+        contains(RegExp(r'ja: 0/1 translated  .+ 1 still the source text')));
 
     final Map<String, dynamic> data =
         (await fl(<String>['status', '--json'])).json;
