@@ -766,7 +766,7 @@ void main() {
       final OpResult r = await _ops(m.client).retranslate(changed: true);
       expect(m.batches, isEmpty);
       expect(r.message,
-          'Nothing to translate — every locale differs from the base.');
+          'Nothing to translate: every locale differs from the base.');
     });
 
     test('status counts them per locale', () async {
