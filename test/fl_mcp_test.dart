@@ -825,7 +825,13 @@ void main() {
 
     Future<McpProcess> startIn(final Map<String, Object>? config) async {
       final Directory dir = Directory.systemTemp.createTempSync('fl_mcp_repo');
-      addTearDown(() => dir.deleteSync(recursive: true));
+      addTearDown(() {
+        try {
+          dir.deleteSync(recursive: true);
+        } on FileSystemException {
+          // Windows can still hold the folder of a server that just stopped.
+        }
+      });
       if (config != null) {
         _write(dir, 'flutterlocalisation.json', jsonEncode(config));
       }

@@ -94,7 +94,13 @@ void main() {
     writeConfig();
   });
 
-  tearDown(() => web.deleteSync(recursive: true));
+  tearDown(() {
+    try {
+      web.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows can still hold the folder of a server that just stopped.
+    }
+  });
 
   test('a repository with no translated file yet takes every language',
       () async {
